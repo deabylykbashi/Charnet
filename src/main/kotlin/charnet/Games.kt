@@ -19,6 +19,8 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
+import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.input.key.*
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
@@ -29,6 +31,10 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
+import org.jetbrains.skia.Data
+import org.jetbrains.skia.Rect
+import org.jetbrains.skia.svg.SVGDOM
+import java.io.File
 import kotlin.math.abs
 import kotlin.math.pow
 import kotlin.math.roundToInt
@@ -90,6 +96,19 @@ private fun stateColor(s: Int?) = when (s) {
     else -> EMPTY_C
 }
 
+private fun extractLetterFromKeyEvent(event: KeyEvent): Char? {
+    val cp = event.utf16CodePoint
+    if (cp in 65..90) return cp.toChar()
+    if (cp in 97..122) return cp.toChar().uppercaseChar()
+
+    val code = event.key.keyCode
+    if (code in 65..90) return code.toInt().toChar()
+
+    val keyName = event.key.toString()
+    val match = Regex("Key:\\s*([A-Za-z])").find(keyName)
+    if (match != null) return match.groupValues[1].uppercase().first()
+    return null
+}
 @Composable
 fun WordleGame(timeUp: Boolean, onFinish: (Boolean) -> Unit) {
     val finish by rememberUpdatedState(onFinish)
@@ -101,6 +120,7 @@ fun WordleGame(timeUp: Boolean, onFinish: (Boolean) -> Unit) {
     var msg by remember { mutableStateOf("") }
 
     LaunchedEffect(Unit) {
+        delay(50)
         runCatching { focus.requestFocus() }
     }
 
@@ -166,8 +186,8 @@ fun WordleGame(timeUp: Boolean, onFinish: (Boolean) -> Unit) {
                     runCatching { focus.requestFocus() }
                 })
             }
-            .onKeyEvent { event ->
-                if (event.type != KeyEventType.KeyDown || over) return@onKeyEvent false
+            .onPreviewKeyEvent { event ->
+                if (event.type != KeyEventType.KeyDown || over) return@onPreviewKeyEvent false
                 when (event.key) {
                     Key.Backspace -> {
                         backspace()
@@ -178,9 +198,9 @@ fun WordleGame(timeUp: Boolean, onFinish: (Boolean) -> Unit) {
                         true
                     }
                     else -> {
-                        val code = event.key.keyCode
-                        if (code in 65..90) {
-                            pushLetter(code.toInt().toChar())
+                        val letter = extractLetterFromKeyEvent(event)
+                        if (letter != null) {
+                            pushLetter(letter)
                             true
                         } else {
                             false
@@ -192,7 +212,7 @@ fun WordleGame(timeUp: Boolean, onFinish: (Boolean) -> Unit) {
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         Text(
-            "Guess ${minOf(guesses.size + 1, 8)} / 8 · Type or tap keys",
+            "Guess ${minOf(guesses.size + 1, 8)} / 8 · Type A-Z or tap keys",
             fontSize = 11.sp,
             fontWeight = FontWeight.SemiBold,
             color = BROWN.copy(alpha = 0.8f)
@@ -255,7 +275,10 @@ fun WordleGame(timeUp: Boolean, onFinish: (Boolean) -> Unit) {
                                 Modifier
                                     .clip(RoundedCornerShape(6.dp))
                                     .background(BROWN)
-                                    .clickable(enabled = !over) { submit() }
+                                    .clickable(enabled = !over) {
+                                        runCatching { focus.requestFocus() }
+                                        submit()
+                                    }
                                     .padding(horizontal = 8.dp, vertical = 8.dp),
                                 contentAlignment = Alignment.Center
                             ) {
@@ -278,7 +301,10 @@ fun WordleGame(timeUp: Boolean, onFinish: (Boolean) -> Unit) {
                                     .clip(RoundedCornerShape(6.dp))
                                     .background(keyBg)
                                     .border(1.dp, BROWN.copy(alpha = 0.2f), RoundedCornerShape(6.dp))
-                                    .clickable(enabled = !over) { pushLetter(ch) },
+                                    .clickable(enabled = !over) {
+                                        runCatching { focus.requestFocus() }
+                                        pushLetter(ch)
+                                    },
                                 contentAlignment = Alignment.Center
                             ) {
                                 Text(ch.toString(), fontSize = 12.sp, fontWeight = FontWeight.Bold, color = keyFg)
@@ -289,7 +315,10 @@ fun WordleGame(timeUp: Boolean, onFinish: (Boolean) -> Unit) {
                                 Modifier
                                     .clip(RoundedCornerShape(6.dp))
                                     .background(Color(0xFFDCCBB0))
-                                    .clickable(enabled = !over) { backspace() }
+                                    .clickable(enabled = !over) {
+                                        runCatching { focus.requestFocus() }
+                                        backspace()
+                                    }
                                     .padding(horizontal = 8.dp, vertical = 8.dp),
                                 contentAlignment = Alignment.Center
                             ) {
@@ -572,19 +601,62 @@ private val FLAGS = listOf(
     FlagAsset("Zimbabwe", "zw")
 )
 
+private fun readFlagSvgBytes(assetPath: String): ByteArray? {
+    val candidates = listOf(
+        assetPath,
+        "assets/$assetPath",
+        "/$assetPath",
+        "/assets/$assetPath"
+    )
+    for (path in candidates) {
+        val stream = object {}.javaClass.classLoader?.getResourceAsStream(path.removePrefix("/"))
+            ?: object {}.javaClass.getResourceAsStream(if (path.startsWith("/")) path else "/$path")
+        if (stream != null) {
+            return stream.use { it.readBytes() }
+        }
+    }
+    val fileCandidates = listOf(
+        File(assetPath),
+        File("assets/$assetPath"),
+        File("src/main/assets/$assetPath"),
+        File("composeApp/src/commonMain/composeResources/files/$assetPath")
+    )
+    val found = fileCandidates.firstOrNull { it.exists() && it.isFile }
+    return found?.readBytes()
+}
+
 @Composable
 private fun FlagAssetImage(flag: FlagAsset, modifier: Modifier = Modifier) {
-    // Plug your SVG painter into `flag.assetPath` (e.g., `flags/fr.svg`) once ready.
-    Box(
-        modifier.background(GAME_CARD_BG),
-        contentAlignment = Alignment.Center
-    ) {
-        Text(
-            flag.code.uppercase(),
-            fontSize = 18.sp,
-            fontWeight = FontWeight.ExtraBold,
-            color = BROWN
-        )
+    val svgDom = remember(flag.assetPath) {
+        runCatching {
+            val bytes = readFlagSvgBytes(flag.assetPath) ?: return@runCatching null
+            Data.makeFromBytes(bytes).use { data -> SVGDOM(data) }
+        }.getOrNull()
+    }
+
+    DisposableEffect(svgDom) {
+        onDispose { svgDom?.close() }
+    }
+
+    if (svgDom != null) {
+        Canvas(modifier) {
+            svgDom.setContainerSize(this.size.width, this.size.height)
+            drawIntoCanvas { canvas ->
+                svgDom.render(canvas.nativeCanvas)
+            }
+        }
+    } else {
+        Box(
+            modifier.background(GAME_CARD_BG),
+            contentAlignment = Alignment.Center
+        ) {
+            Text(
+                flag.code.uppercase(),
+                fontSize = 18.sp,
+                fontWeight = FontWeight.ExtraBold,
+                color = BROWN
+            )
+        }
     }
 }
 
@@ -1088,17 +1160,17 @@ private class DinoWorld {
     var y = 0f
     var vy = 0f
     var speed = 0f
-    var spawn = 1.15f
+    var spawn = 1.25f
     var inv = 0f
     var score = 0f
     val obs = mutableListOf<CactusObstacle>()
 
     fun step(w: Float, h: Float, dt: Float, onHit: () -> Unit) {
         if (w <= 1f || h <= 1f) return
-        if (speed == 0f) speed = w * 0.52f
-        speed = (speed + w * 0.012f * dt).coerceAtMost(w * 1.1f)
+        if (speed == 0f) speed = w * 0.46f
+        speed = (speed + w * 0.01f * dt).coerceAtMost(w * 0.95f)
 
-        val gravity = h * 7.2f
+        val gravity = h * 5.6f
         vy -= gravity * dt
         y += vy * dt
         if (y <= 0f) {
@@ -1110,22 +1182,22 @@ private class DinoWorld {
         if (spawn <= 0f) {
             val theme = CactusTheme.entries[Random.nextInt(CactusTheme.entries.size)]
             obs.add(CactusObstacle(w + 24f, theme))
-            spawn = 1.1f + Random.nextFloat() * 1.05f
+            spawn = 1.25f + Random.nextFloat() * 1.0f
         }
         for (item in obs) item.x -= speed * dt
         obs.removeAll { it.x < -80f }
 
         inv = (inv - dt).coerceAtLeast(0f)
         val catSize = (h * 0.22f).coerceAtMost(w * 0.24f)
-        val catLeft = w * 0.16f - catSize * 0.35f
-        val catRight = w * 0.16f + catSize * 0.35f
+        val catLeft = w * 0.16f - catSize * 0.28f
+        val catRight = w * 0.16f + catSize * 0.28f
         val cw = (h * 0.075f).coerceAtLeast(18f)
         val ch = (h * 0.17f).coerceAtLeast(36f)
 
-        if (inv <= 0f && y < ch * 0.82f) {
+        if (inv <= 0f && y < ch * 0.72f) {
             val hit = obs.firstOrNull { item ->
-                val obsRight = item.x + cw
-                obsRight >= catLeft && item.x <= catRight
+                val obsRight = item.x + cw * 0.9f
+                obsRight >= catLeft && (item.x + cw * 0.1f) <= catRight
             }
             if (hit != null) {
                 obs.remove(hit)
@@ -1232,12 +1304,13 @@ fun DinoGame(timeUp: Boolean, onFinish: (Boolean) -> Unit) {
 
     fun jump() {
         val h = boxSize.height.toFloat()
-        if (!over && h > 1f && world.y <= 0.5f) {
-            world.vy = h * 2.55f
+        if (!over && h > 1f && world.y <= 1.5f) {
+            world.vy = h * 2.65f
         }
     }
 
     LaunchedEffect(Unit) {
+        delay(50)
         runCatching { focus.requestFocus() }
         var last = 0L
         while (!over) {
@@ -1273,7 +1346,7 @@ fun DinoGame(timeUp: Boolean, onFinish: (Boolean) -> Unit) {
             .fillMaxSize()
             .focusRequester(focus)
             .focusable()
-            .onKeyEvent { event ->
+            .onPreviewKeyEvent { event ->
                 val isJumpKey = event.key == Key.Spacebar || event.key == Key.DirectionUp
                 if (event.type == KeyEventType.KeyDown && isJumpKey) {
                     jump()

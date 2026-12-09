@@ -108,7 +108,12 @@ val SHOP = listOf(
 val GIFT = ShopItem("satosugudoodle", "Duo Doodle", 0, ItemKind.Decor, "shop/satosugudoodle.png", 0.72f, 0.30f, 0.26f)
 
 private val ALL_ITEMS = SHOP + GIFT
-fun itemById(id: String): ShopItem? = ALL_ITEMS.firstOrNull { it.id == id }
+fun itemById(id: String): ShopItem? {
+    val baseId = id.substringBefore('#')
+    return ALL_ITEMS.firstOrNull { it.id == baseId }
+}
+
+fun baseItemId(instanceOrItemId: String): String = instanceOrItemId.substringBefore('#')
 
 fun focusSeconds(s: AppState) = if (s.fastTimers) 20 else 25 * 60
 fun breakSeconds(s: AppState) = 5 * 60
@@ -122,7 +127,9 @@ class AppState {
     var fastTimers by mutableStateOf(false)
 
     val tasks = mutableStateListOf<Task>()
-    val owned = mutableStateListOf("bg_cozy")
+    val ownedCounts = mutableStateMapOf("bg_cozy" to 1)
+    val owned: List<String>
+        get() = ownedCounts.filterValues { it > 0 }.keys.toList()
     val equipped = mutableStateListOf<String>()
     val activeDays = mutableStateListOf<LocalDate>()
     val gameStats = mutableStateMapOf<String, Pair<Int, Int>>()
@@ -141,6 +148,8 @@ class AppState {
         get() = activeRoom.background
 
     val tasksCompleted get() = tasks.count { it.complete }
+
+    fun quantityOwned(itemId: String): Int = ownedCounts[baseItemId(itemId)] ?: 0
 
     // ---------- Multi-room management ----------
     fun addRoom(name: String) {
@@ -173,8 +182,15 @@ class AppState {
     }
 
     // ---------- Room items: place / remove / delete / move / resize / layer ----------
-    fun itemPosition(item: ShopItem): Pair<Float, Float> = activeRoom.positions[item.id] ?: (item.fx to item.fy)
-    fun itemScale(item: ShopItem): Float = activeRoom.sizes[item.id] ?: item.fs
+    fun itemPosition(instanceId: String, item: ShopItem): Pair<Float, Float> =
+        activeRoom.positions[instanceId] ?: activeRoom.positions[item.id] ?: (item.fx to item.fy)
+
+    fun itemPosition(item: ShopItem): Pair<Float, Float> = itemPosition(item.id, item)
+
+    fun itemScale(instanceId: String, item: ShopItem): Float =
+        activeRoom.sizes[instanceId] ?: activeRoom.sizes[item.id] ?: item.fs
+
+    fun itemScale(item: ShopItem): Float = itemScale(item.id, item)
 
     fun moveItem(itemId: String, fx: Float, fy: Float) {
         activeRoom.positions[itemId] = fx.coerceIn(0.02f, 0.98f) to fy.coerceIn(0.02f, 0.98f)
@@ -199,12 +215,19 @@ class AppState {
         save()
     }
 
+    private fun nextInstanceId(baseId: String, room: RoomData): String {
+        if (baseId !in room.placedIds) return baseId
+        var n = 2
+        while ("$baseId#$n" in room.placedIds) n++
+        return "$baseId#$n"
+    }
+
     /** Owned decor currently placed in the active room, back to front. */
     fun placedDecor(): List<ShopItem> {
         val r = activeRoom
         return r.placedIds
-            .filter { it in owned }
-            .mapNotNull { itemById(it) }
+            .filter { id -> quantityOwned(id) > 0 }
+            .mapNotNull { id -> itemById(id)?.copy(id = id) }
             .filter { it.isDecor }
             .sortedBy { r.order.indexOf(it.id).let { i -> if (i < 0) Int.MAX_VALUE else i } }
     }
@@ -212,19 +235,32 @@ class AppState {
     /** Owned decor NOT currently placed in the active room (stowed in inventory). */
     fun stowedDecor(): List<ShopItem> {
         val r = activeRoom
-        return owned
-            .filter { it !in r.placedIds }
-            .mapNotNull { itemById(it) }
-            .filter { it.isDecor }
+        val result = mutableListOf<ShopItem>()
+        for ((baseId, count) in ownedCounts) {
+            if (count <= 0) continue
+            val base = itemById(baseId)?.takeIf { it.isDecor } ?: continue
+            val placedCount = r.placedIds.count { baseItemId(it) == baseId }
+            val unplaced = (count - placedCount).coerceAtLeast(0)
+            repeat(unplaced) {
+                result.add(base)
+            }
+        }
+        return result
     }
 
     fun placeInActiveRoom(itemId: String) {
-        val item = itemById(itemId) ?: return
-        if (!item.isDecor || itemId !in owned) return
+        val baseId = baseItemId(itemId)
+        val item = itemById(baseId) ?: return
+        val totalOwned = quantityOwned(baseId)
+        if (!item.isDecor || totalOwned <= 0) return
         val r = activeRoom
-        if (itemId !in r.placedIds) r.placedIds.add(itemId)
-        if (itemId !in r.order) {
-            if (itemId.startsWith("frame")) r.order.add(0, itemId) else r.order.add(itemId)
+        val placedCount = r.placedIds.count { baseItemId(it) == baseId }
+        if (placedCount >= totalOwned) return
+
+        val instId = nextInstanceId(baseId, r)
+        r.placedIds.add(instId)
+        if (instId !in r.order) {
+            if (baseId.startsWith("frame")) r.order.add(0, instId) else r.order.add(instId)
         }
         save()
     }
@@ -237,24 +273,46 @@ class AppState {
         save()
     }
 
-    /** Permanently delete/sell an owned item from all rooms and inventory (refunds 50% of price). */
+    /** Permanently delete/sell one owned copy from rooms and inventory (refunds 50% of price). */
     fun deleteOwnedItem(itemId: String) {
-        val item = itemById(itemId) ?: return
-        if (itemId == "bg_cozy") return
-        if (owned.remove(itemId)) {
-            equipped.remove(itemId)
+        val baseId = baseItemId(itemId)
+        val item = itemById(baseId) ?: return
+        if (baseId == "bg_cozy") return
+        val curCount = quantityOwned(baseId)
+        if (curCount <= 0) return
+
+        if (curCount <= 1) {
+            ownedCounts.remove(baseId)
+            equipped.removeIf { baseItemId(it) == baseId }
             rooms.forEach { r ->
-                r.placedIds.remove(itemId)
-                r.order.remove(itemId)
-                r.positions.remove(itemId)
-                r.sizes.remove(itemId)
+                val matching = r.placedIds.filter { baseItemId(it) == baseId }
+                matching.forEach { id ->
+                    r.placedIds.remove(id)
+                    r.order.remove(id)
+                    r.positions.remove(id)
+                    r.sizes.remove(id)
+                }
                 if (r.background == item.file) r.background = "background.png"
             }
-            if (item.price > 0) {
-                points += item.price / 2
+        } else {
+            ownedCounts[baseId] = curCount - 1
+            rooms.forEach { r ->
+                val matching = r.placedIds.filter { baseItemId(it) == baseId }
+                val totalPlacedAcrossRooms = rooms.sumOf { rm -> rm.placedIds.count { baseItemId(it) == baseId } }
+                if (totalPlacedAcrossRooms > curCount - 1 && matching.isNotEmpty()) {
+                    val toDrop = matching.last()
+                    r.placedIds.remove(toDrop)
+                    r.order.remove(toDrop)
+                    r.positions.remove(toDrop)
+                    r.sizes.remove(toDrop)
+                }
             }
-            save()
         }
+
+        if (item.price > 0) {
+            points += item.price / 2
+        }
+        save()
     }
 
     fun resetRoom() {
@@ -263,7 +321,7 @@ class AppState {
         r.sizes.clear()
         r.order.clear()
         r.placedIds.forEach { id ->
-            if (id.startsWith("frame")) r.order.add(0, id) else r.order.add(id)
+            if (baseItemId(id).startsWith("frame")) r.order.add(0, id) else r.order.add(id)
         }
         save()
     }
@@ -284,9 +342,10 @@ class AppState {
     }
 
     fun buy(item: ShopItem): Boolean {
-        if (item.id in owned || points < item.price) return false
+        if (points < item.price) return false
         points -= item.price
-        owned.add(item.id)
+        val nextCount = quantityOwned(item.id) + 1
+        ownedCounts[item.id] = nextCount
         if (item.isDecor) placeInActiveRoom(item.id)
         if (item.isBackground) activeRoom.background = item.file
         save()
@@ -294,7 +353,7 @@ class AppState {
     }
 
     fun selectBackground(item: ShopItem) {
-        if (item.isBackground && item.id in owned && item.file != "notebook.jpg") {
+        if (item.isBackground && quantityOwned(item.id) > 0 && item.file != "notebook.jpg") {
             activeRoom.background = item.file
             save()
         }
@@ -326,7 +385,7 @@ class AppState {
         if (streak() >= 7 && !giftClaimed) {
             giftClaimed = true
             giftNotice = true
-            owned.add(GIFT.id)
+            ownedCounts[GIFT.id] = maxOf(quantityOwned(GIFT.id), 1)
             placeInActiveRoom(GIFT.id)
         }
         save()
@@ -363,6 +422,7 @@ class AppState {
             p["giftClaimed"] = giftClaimed.toString()
             p["fast"] = fastTimers.toString()
             p["owned"] = owned.joinToString(",")
+            p["ownedCounts"] = ownedCounts.entries.joinToString(",") { "${it.key}:${it.value}" }
             p["equipped"] = equipped.joinToString(",")
             p["days"] = activeDays.joinToString(",")
             p["tasks"] = tasks.joinToString(";") {
@@ -401,16 +461,32 @@ class AppState {
             giftClaimed = p.getProperty("giftClaimed") == "true"
             fastTimers = p.getProperty("fast") == "true"
 
-            val savedOwned = p.getProperty("owned", "").split(",").filter { it.isNotBlank() && itemById(it) != null }
-            if (savedOwned.isNotEmpty()) {
-                owned.clear()
-                owned.addAll(savedOwned.distinct())
-                if ("bg_cozy" !in owned) owned.add("bg_cozy")
+            val countsRaw = p.getProperty("ownedCounts", "")
+            if (countsRaw.isNotBlank()) {
+                ownedCounts.clear()
+                countsRaw.split(",").forEach { entry ->
+                    val parts = entry.split(":")
+                    if (parts.size == 2) {
+                        val id = parts[0].trim()
+                        val qty = parts[1].trim().toIntOrNull() ?: 0
+                        if (qty > 0 && itemById(id) != null) {
+                            ownedCounts[id] = qty
+                        }
+                    }
+                }
+            } else {
+                val savedOwned = p.getProperty("owned", "").split(",").filter { it.isNotBlank() && itemById(it) != null }
+                if (savedOwned.isNotEmpty()) {
+                    ownedCounts.clear()
+                    savedOwned.distinct().forEach { id -> ownedCounts[id] = 1 }
+                }
             }
-            if (giftClaimed && GIFT.id !in owned) owned.add(GIFT.id)
+            if ((ownedCounts["bg_cozy"] ?: 0) <= 0) ownedCounts["bg_cozy"] = 1
+            if (giftClaimed && (ownedCounts[GIFT.id] ?: 0) <= 0) ownedCounts[GIFT.id] = 1
+
             equipped.addAll(
                 p.getProperty("equipped", "").split(",")
-                    .filter { id -> id.isNotBlank() && owned.contains(id) && itemById(id)?.isWear == true }
+                    .filter { id -> id.isNotBlank() && quantityOwned(id) > 0 && itemById(id)?.isWear == true }
             )
             activeDays.addAll(p.getProperty("days", "").split(",").filter { it.isNotBlank() }
                 .mapNotNull { runCatching { LocalDate.parse(it) }.getOrNull() })
@@ -439,7 +515,7 @@ class AppState {
                     if (rBg == "notebook.jpg" || !File("assets", rBg).isFile) rBg = "background.png"
                     val r = RoomData(rName, rBg)
                     p.getProperty("room.$idx.placed", "").split(",").filter { it.isNotBlank() }.forEach { id ->
-                        if (id in owned && itemById(id)?.isDecor == true) r.placedIds.add(id)
+                        if (quantityOwned(id) > 0 && itemById(id)?.isDecor == true) r.placedIds.add(id)
                     }
                     p.getProperty("room.$idx.order", "").split(",").filter { it.isNotBlank() }.forEach { id ->
                         if (id in r.placedIds && id !in r.order) r.order.add(id)
