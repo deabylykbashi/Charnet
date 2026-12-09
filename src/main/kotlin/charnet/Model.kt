@@ -1,0 +1,500 @@
+package charnet
+
+import androidx.compose.runtime.*
+import java.io.File
+import java.net.URLDecoder
+import java.net.URLEncoder
+import java.time.LocalDate
+import java.util.Properties
+
+const val POMODORO_POINTS = 20
+const val WIN_BOOST = 0.20 // +20% on the points earned if the mini-game is won
+
+data class Task(val title: String, val needed: Int, val done: Int = 0) {
+    val complete get() = done >= needed
+}
+
+enum class ItemKind { Decor, Wear, Background }
+
+/** Where a cat accessory is drawn relative to the cat. Wings and the back of capes sit behind. */
+enum class Layer { Behind, Front }
+
+data class ShopItem(
+    val id: String,
+    val name: String,
+    val price: Int,
+    val kind: ItemKind,
+    val file: String,
+    val fx: Float = 0.5f,
+    val fy: Float = 0.5f,
+    val fs: Float = 0.3f,
+    val layer: Layer = Layer.Front,
+    val slot: String? = null,
+    val adjScale: Float = 1f,
+    val adjDx: Float = 0f,
+    val adjDy: Float = 0f
+) {
+    val isDecor get() = kind == ItemKind.Decor
+    val isWear get() = kind == ItemKind.Wear
+    val isBackground get() = kind == ItemKind.Background
+}
+
+/** Represents a single decoratable room with its own wallpaper, placed items, positions, sizes, and z-order. */
+class RoomData(
+    name: String,
+    background: String = "background.png"
+) {
+    var name by mutableStateOf(name)
+    var background by mutableStateOf(background)
+    val placedIds = mutableStateListOf<String>()
+    val positions = mutableStateMapOf<String, Pair<Float, Float>>()
+    val sizes = mutableStateMapOf<String, Float>()
+    val order = mutableStateListOf<String>()
+}
+
+const val CAT_SHIFT_X = 0.1027f
+const val CAT_SHIFT_Y = 0.009f
+
+private const val ACC = "shop/catacessories"
+
+val SHOP = listOf(
+    // ---- Room decor (assets/shop/) ----
+    ShopItem("frameblack", "Black Frame", 80, ItemKind.Decor, "shop/frameblack.png", 0.24f, 0.27f, 0.34f),
+    ShopItem("frameblue", "Blue Frame", 80, ItemKind.Decor, "shop/frameblue.png", 0.76f, 0.27f, 0.34f),
+    ShopItem("framegreen", "Green Frame", 80, ItemKind.Decor, "shop/framegreen.png", 0.50f, 0.20f, 0.30f),
+    ShopItem("framemauve", "Mauve Frame", 80, ItemKind.Decor, "shop/framemauve.png", 0.22f, 0.52f, 0.30f),
+    ShopItem("frameorange", "Orange Frame", 80, ItemKind.Decor, "shop/frameorange.png", 0.78f, 0.52f, 0.30f),
+    ShopItem("bug", "Blue Bug", 65, ItemKind.Decor, "shop/bug.png", 0.17f, 0.80f, 0.20f),
+    ShopItem("teddy", "Jester Teddy", 110, ItemKind.Decor, "shop/teddy.png", 0.83f, 0.78f, 0.26f),
+    ShopItem("chidori", "Chidori Sketch", 90, ItemKind.Decor, "shop/chidori.png", 0.80f, 0.40f, 0.24f),
+    ShopItem("window", "Gothic Window", 130, ItemKind.Decor, "shop/window.png", 0.50f, 0.32f, 0.36f),
+    ShopItem("shelf", "White Bookshelf", 140, ItemKind.Decor, "shop/shelf.png", 0.18f, 0.58f, 0.26f),
+    ShopItem("books1", "Crimson Books", 55, ItemKind.Decor, "shop/Books1.png", 0.18f, 0.35f, 0.16f),
+    ShopItem("books2", "Violet Books", 55, ItemKind.Decor, "shop/Books2.png", 0.18f, 0.48f, 0.16f),
+    ShopItem("books3", "Plum Books", 55, ItemKind.Decor, "shop/books3.png", 0.18f, 0.61f, 0.16f),
+    ShopItem("plant", "Monstera Plant", 95, ItemKind.Decor, "shop/plant.png", 0.84f, 0.66f, 0.28f),
+    ShopItem("kirby", "Kirby Plush", 105, ItemKind.Decor, "shop/Kirby.png", 0.24f, 0.76f, 0.20f),
+    ShopItem("mishmish", "Temple Boat Art", 150, ItemKind.Decor, "shop/mishmish.png", 0.50f, 0.30f, 0.34f),
+    ShopItem("spiderpunk", "Spider-Punk Poster", 150, ItemKind.Decor, "shop/spiderpunk.jpg", 0.74f, 0.32f, 0.30f),
+
+    // ---- Cat wear, listed back-to-front (assets/shop/catacessories/) ----
+    ShopItem("wingblue", "Frost Wings", 220, ItemKind.Wear, "$ACC/wingblue.png", layer = Layer.Behind, slot = "wings"),
+    ShopItem("wingpurple", "Violet Wings", 220, ItemKind.Wear, "$ACC/wingpurple.png", layer = Layer.Behind, slot = "wings"),
+    ShopItem("wingred", "Ruby Wings", 220, ItemKind.Wear, "$ACC/wingred.png", layer = Layer.Behind, slot = "wings"),
+    ShopItem("capevamp", "Vampire Cape (back)", 190, ItemKind.Wear, "$ACC/capevamp.png", layer = Layer.Behind, slot = "cape"),
+    ShopItem("capebase", "Cloak", 150, ItemKind.Wear, "$ACC/capebase.png", slot = "cloak"),
+    ShopItem("scarf", "Red Scarf", 100, ItemKind.Wear, "$ACC/scarf.png", slot = "neck"),
+    ShopItem("boyscout", "Scout Neckerchief", 80, ItemKind.Wear, "$ACC/boyscout.png", slot = "neck"),
+    ShopItem("tux", "Tux Brooch", 90, ItemKind.Wear, "$ACC/tux.png", slot = "neck"),
+    ShopItem("bowtie", "Bow Tie", 60, ItemKind.Wear, "$ACC/bowtie.png", slot = "neck"),
+    ShopItem("beard", "Fluffy Beard", 90, ItemKind.Wear, "$ACC/beard.png", slot = "chin"),
+    ShopItem("teeth", "Tiny Fangs", 45, ItemKind.Wear, "$ACC/teeth.png", slot = "mouth"),
+    ShopItem("piercings", "Piercings", 85, ItemKind.Wear, "$ACC/piercings.png"),
+    ShopItem("pirate", "Eye Patch", 75, ItemKind.Wear, "$ACC/pirate.png", slot = "eyes"),
+    ShopItem("smart", "Round Glasses", 110, ItemKind.Wear, "$ACC/smart.png", slot = "eyes"),
+    ShopItem("gojo", "Dark Shades", 120, ItemKind.Wear, "$ACC/gojo.png", slot = "eyes", adjScale = 1.7f, adjDy = -0.025f),
+    ShopItem("gentleman", "Monocle", 130, ItemKind.Wear, "$ACC/gentleman.png", slot = "eyes"),
+    ShopItem("bow", "Purple Bow", 70, ItemKind.Wear, "$ACC/bow.png", slot = "ear"),
+    ShopItem("horns", "Little Horns", 130, ItemKind.Wear, "$ACC/horns.png", slot = "hat"),
+    ShopItem("halo", "Halo", 140, ItemKind.Wear, "$ACC/halo.png", slot = "hat"),
+    ShopItem("crown", "Crown", 160, ItemKind.Wear, "$ACC/crown.png", slot = "hat", adjScale = 0.62f, adjDy = -0.176f),
+    ShopItem("santahat", "Santa Hat", 120, ItemKind.Wear, "$ACC/santahat.png", slot = "hat"),
+
+    // ---- Room backgrounds (notebook.jpg is strictly for the To-Do list, not a wallpaper) ----
+    ShopItem("bg_cozy", "Cozy Wallpaper", 0, ItemKind.Background, "background.png"),
+)
+
+// Special gift for a 7-day streak (placed in the room like any other decor).
+val GIFT = ShopItem("satosugudoodle", "Duo Doodle", 0, ItemKind.Decor, "shop/satosugudoodle.png", 0.72f, 0.30f, 0.26f)
+
+private val ALL_ITEMS = SHOP + GIFT
+fun itemById(id: String): ShopItem? = ALL_ITEMS.firstOrNull { it.id == id }
+
+fun focusSeconds(s: AppState) = if (s.fastTimers) 20 else 25 * 60
+fun breakSeconds(s: AppState) = 5 * 60
+
+class AppState {
+    var points by mutableStateOf(200)
+    var pomodoros by mutableStateOf(0)
+    var totalTasksCompleted by mutableStateOf(0)
+    var giftClaimed by mutableStateOf(false)
+    var giftNotice by mutableStateOf(false)
+    var fastTimers by mutableStateOf(false)
+
+    val tasks = mutableStateListOf<Task>()
+    val owned = mutableStateListOf("bg_cozy")
+    val equipped = mutableStateListOf<String>()
+    val activeDays = mutableStateListOf<LocalDate>()
+    val gameStats = mutableStateMapOf<String, Pair<Int, Int>>()
+
+    val rooms = mutableStateListOf(RoomData("Main Room"))
+    var currentRoomIndex by mutableStateOf(0)
+
+    val activeRoom: RoomData
+        get() = rooms.getOrElse(currentRoomIndex) {
+            if (rooms.isEmpty()) rooms.add(RoomData("Main Room"))
+            currentRoomIndex = 0
+            rooms[0]
+        }
+
+    val selectedBackground: String
+        get() = activeRoom.background
+
+    val tasksCompleted get() = tasks.count { it.complete }
+
+    // ---------- Multi-room management ----------
+    fun addRoom(name: String) {
+        val clean = name.trim().ifEmpty { "Room ${rooms.size + 1}" }
+        rooms.add(RoomData(clean, "background.png"))
+        currentRoomIndex = rooms.lastIndex
+        save()
+    }
+
+    fun switchRoom(index: Int) {
+        if (index in rooms.indices) {
+            currentRoomIndex = index
+            save()
+        }
+    }
+
+    fun renameCurrentRoom(newName: String) {
+        val clean = newName.trim()
+        if (clean.isNotEmpty()) {
+            activeRoom.name = clean
+            save()
+        }
+    }
+
+    fun deleteRoom(index: Int) {
+        if (rooms.size <= 1 || index !in rooms.indices) return
+        rooms.removeAt(index)
+        if (currentRoomIndex >= rooms.size) currentRoomIndex = rooms.lastIndex
+        save()
+    }
+
+    // ---------- Room items: place / remove / delete / move / resize / layer ----------
+    fun itemPosition(item: ShopItem): Pair<Float, Float> = activeRoom.positions[item.id] ?: (item.fx to item.fy)
+    fun itemScale(item: ShopItem): Float = activeRoom.sizes[item.id] ?: item.fs
+
+    fun moveItem(itemId: String, fx: Float, fy: Float) {
+        activeRoom.positions[itemId] = fx.coerceIn(0.02f, 0.98f) to fy.coerceIn(0.02f, 0.98f)
+    }
+
+    fun resizeItem(itemId: String, fs: Float, persist: Boolean = false) {
+        activeRoom.sizes[itemId] = fs.coerceIn(0.07f, 1.0f)
+        if (persist) save()
+    }
+
+    fun bringToFront(itemId: String) {
+        val r = activeRoom
+        r.order.remove(itemId)
+        r.order.add(itemId)
+        save()
+    }
+
+    fun sendToBack(itemId: String) {
+        val r = activeRoom
+        r.order.remove(itemId)
+        r.order.add(0, itemId)
+        save()
+    }
+
+    /** Owned decor currently placed in the active room, back to front. */
+    fun placedDecor(): List<ShopItem> {
+        val r = activeRoom
+        return r.placedIds
+            .filter { it in owned }
+            .mapNotNull { itemById(it) }
+            .filter { it.isDecor }
+            .sortedBy { r.order.indexOf(it.id).let { i -> if (i < 0) Int.MAX_VALUE else i } }
+    }
+
+    /** Owned decor NOT currently placed in the active room (stowed in inventory). */
+    fun stowedDecor(): List<ShopItem> {
+        val r = activeRoom
+        return owned
+            .filter { it !in r.placedIds }
+            .mapNotNull { itemById(it) }
+            .filter { it.isDecor }
+    }
+
+    fun placeInActiveRoom(itemId: String) {
+        val item = itemById(itemId) ?: return
+        if (!item.isDecor || itemId !in owned) return
+        val r = activeRoom
+        if (itemId !in r.placedIds) r.placedIds.add(itemId)
+        if (itemId !in r.order) {
+            if (itemId.startsWith("frame")) r.order.add(0, itemId) else r.order.add(itemId)
+        }
+        save()
+    }
+
+    /** Remove a decoration from the current room (keeps it in your inventory). */
+    fun removeFromActiveRoom(itemId: String) {
+        val r = activeRoom
+        r.placedIds.remove(itemId)
+        r.order.remove(itemId)
+        save()
+    }
+
+    /** Permanently delete/sell an owned item from all rooms and inventory (refunds 50% of price). */
+    fun deleteOwnedItem(itemId: String) {
+        val item = itemById(itemId) ?: return
+        if (itemId == "bg_cozy") return
+        if (owned.remove(itemId)) {
+            equipped.remove(itemId)
+            rooms.forEach { r ->
+                r.placedIds.remove(itemId)
+                r.order.remove(itemId)
+                r.positions.remove(itemId)
+                r.sizes.remove(itemId)
+                if (r.background == item.file) r.background = "background.png"
+            }
+            if (item.price > 0) {
+                points += item.price / 2
+            }
+            save()
+        }
+    }
+
+    fun resetRoom() {
+        val r = activeRoom
+        r.positions.clear()
+        r.sizes.clear()
+        r.order.clear()
+        r.placedIds.forEach { id ->
+            if (id.startsWith("frame")) r.order.add(0, id) else r.order.add(id)
+        }
+        save()
+    }
+
+    fun addTask(title: String, needed: Int) {
+        tasks.add(Task(title.trim(), needed.coerceAtLeast(1)))
+        save()
+    }
+
+    fun removeTask(i: Int) {
+        tasks.removeAt(i)
+        save()
+    }
+
+    fun addPoints(n: Int) {
+        points += n
+        save()
+    }
+
+    fun buy(item: ShopItem): Boolean {
+        if (item.id in owned || points < item.price) return false
+        points -= item.price
+        owned.add(item.id)
+        if (item.isDecor) placeInActiveRoom(item.id)
+        if (item.isBackground) activeRoom.background = item.file
+        save()
+        return true
+    }
+
+    fun selectBackground(item: ShopItem) {
+        if (item.isBackground && item.id in owned && item.file != "notebook.jpg") {
+            activeRoom.background = item.file
+            save()
+        }
+    }
+
+    fun toggleOutfit(id: String) {
+        val item = itemById(id)?.takeIf { it.isWear } ?: return
+        if (id in equipped) {
+            equipped.remove(id)
+        } else {
+            val slot = item.slot
+            if (slot != null) equipped.removeAll { other -> itemById(other)?.slot == slot }
+            equipped.add(id)
+        }
+        save()
+    }
+
+    fun finishFocus(taskIndices: List<Int>): Int {
+        for (i in taskIndices.distinct()) if (i in tasks.indices) {
+            val old = tasks[i]
+            val updated = old.copy(done = old.done + 1)
+            if (!old.complete && updated.complete) totalTasksCompleted++
+            tasks[i] = updated
+        }
+        pomodoros++
+        points += POMODORO_POINTS
+        val today = LocalDate.now()
+        if (today !in activeDays) activeDays.add(today)
+        if (streak() >= 7 && !giftClaimed) {
+            giftClaimed = true
+            giftNotice = true
+            owned.add(GIFT.id)
+            placeInActiveRoom(GIFT.id)
+        }
+        save()
+        return POMODORO_POINTS
+    }
+
+    fun recordGame(name: String, won: Boolean) {
+        val (p, w) = gameStats[name] ?: (0 to 0)
+        gameStats[name] = (p + 1) to (w + if (won) 1 else 0)
+        save()
+    }
+
+    fun streak(): Int {
+        var d = LocalDate.now()
+        if (d !in activeDays) d = d.minusDays(1)
+        var n = 0
+        while (d in activeDays) {
+            n++
+            d = d.minusDays(1)
+        }
+        return n
+    }
+
+    // ---------- persistence ----------
+    private val file = File(System.getProperty("user.home"), ".charnet/save.properties")
+
+    fun save() {
+        try {
+            file.parentFile.mkdirs()
+            val p = Properties()
+            p["points"] = points.toString()
+            p["pomodoros"] = pomodoros.toString()
+            p["totalTasksCompleted"] = totalTasksCompleted.toString()
+            p["giftClaimed"] = giftClaimed.toString()
+            p["fast"] = fastTimers.toString()
+            p["owned"] = owned.joinToString(",")
+            p["equipped"] = equipped.joinToString(",")
+            p["days"] = activeDays.joinToString(",")
+            p["tasks"] = tasks.joinToString(";") {
+                "${URLEncoder.encode(it.title, "UTF-8")}|${it.needed}|${it.done}"
+            }
+            p["stats"] = gameStats.entries.joinToString(",") {
+                "${URLEncoder.encode(it.key, "UTF-8")}:${it.value.first}:${it.value.second}"
+            }
+            p["roomCount"] = rooms.size.toString()
+            p["currentRoom"] = currentRoomIndex.toString()
+            rooms.forEachIndexed { idx, r ->
+                p["room.$idx.name"] = r.name
+                p["room.$idx.bg"] = r.background
+                p["room.$idx.placed"] = r.placedIds.joinToString(",")
+                p["room.$idx.order"] = r.order.joinToString(",")
+                p["room.$idx.positions"] = r.positions.entries.joinToString(",") {
+                    "${URLEncoder.encode(it.key, "UTF-8")}:${it.value.first}:${it.value.second}"
+                }
+                p["room.$idx.sizes"] = r.sizes.entries.joinToString(",") {
+                    "${URLEncoder.encode(it.key, "UTF-8")}:${it.value}"
+                }
+            }
+            file.outputStream().use { p.store(it, "Charnet save") }
+        } catch (_: Exception) {
+        }
+    }
+
+    fun load() {
+        if (!file.exists()) return
+        try {
+            val p = Properties()
+            file.inputStream().use { p.load(it) }
+            points = p.getProperty("points")?.toIntOrNull() ?: points
+            pomodoros = p.getProperty("pomodoros")?.toIntOrNull() ?: 0
+            totalTasksCompleted = p.getProperty("totalTasksCompleted")?.toIntOrNull() ?: -1
+            giftClaimed = p.getProperty("giftClaimed") == "true"
+            fastTimers = p.getProperty("fast") == "true"
+
+            val savedOwned = p.getProperty("owned", "").split(",").filter { it.isNotBlank() && itemById(it) != null }
+            if (savedOwned.isNotEmpty()) {
+                owned.clear()
+                owned.addAll(savedOwned.distinct())
+                if ("bg_cozy" !in owned) owned.add("bg_cozy")
+            }
+            if (giftClaimed && GIFT.id !in owned) owned.add(GIFT.id)
+            equipped.addAll(
+                p.getProperty("equipped", "").split(",")
+                    .filter { id -> id.isNotBlank() && owned.contains(id) && itemById(id)?.isWear == true }
+            )
+            activeDays.addAll(p.getProperty("days", "").split(",").filter { it.isNotBlank() }
+                .mapNotNull { runCatching { LocalDate.parse(it) }.getOrNull() })
+            p.getProperty("tasks", "").split(";").filter { it.isNotBlank() }.forEach {
+                val parts = it.split("|")
+                if (parts.size == 3) tasks.add(
+                    Task(URLDecoder.decode(parts[0], "UTF-8"), parts[1].toInt(), parts[2].toInt())
+                )
+            }
+            p.getProperty("stats", "").split(",").filter { it.isNotBlank() }.forEach {
+                val parts = it.split(":")
+                if (parts.size == 3) gameStats[URLDecoder.decode(parts[0], "UTF-8")] =
+                    parts[1].toInt() to parts[2].toInt()
+            }
+            gameStats.remove("Dino")?.let { old ->
+                val cur = gameStats["Cat Dash"] ?: (0 to 0)
+                gameStats["Cat Dash"] = (cur.first + old.first) to (cur.second + old.second)
+            }
+
+            val count = p.getProperty("roomCount")?.toIntOrNull() ?: 0
+            if (count > 0) {
+                rooms.clear()
+                for (idx in 0 until count) {
+                    val rName = p.getProperty("room.$idx.name") ?: "Room ${idx + 1}"
+                    var rBg = p.getProperty("room.$idx.bg") ?: "background.png"
+                    if (rBg == "notebook.jpg" || !File("assets", rBg).isFile) rBg = "background.png"
+                    val r = RoomData(rName, rBg)
+                    p.getProperty("room.$idx.placed", "").split(",").filter { it.isNotBlank() }.forEach { id ->
+                        if (id in owned && itemById(id)?.isDecor == true) r.placedIds.add(id)
+                    }
+                    p.getProperty("room.$idx.order", "").split(",").filter { it.isNotBlank() }.forEach { id ->
+                        if (id in r.placedIds && id !in r.order) r.order.add(id)
+                    }
+                    p.getProperty("room.$idx.positions", "").split(",").filter { it.isNotBlank() }.forEach {
+                        val parts = it.split(":")
+                        if (parts.size == 3) {
+                            val id = URLDecoder.decode(parts[0], "UTF-8")
+                            val fx = parts[1].toFloatOrNull()
+                            val fy = parts[2].toFloatOrNull()
+                            if (fx != null && fy != null && itemById(id) != null) r.positions[id] = fx to fy
+                        }
+                    }
+                    p.getProperty("room.$idx.sizes", "").split(",").filter { it.isNotBlank() }.forEach {
+                        val parts = it.split(":")
+                        if (parts.size == 2) {
+                            val id = URLDecoder.decode(parts[0], "UTF-8")
+                            val s = parts[1].toFloatOrNull()
+                            if (s != null && itemById(id) != null) r.sizes[id] = s.coerceIn(0.07f, 1.0f)
+                        }
+                    }
+                    rooms.add(r)
+                }
+                currentRoomIndex = (p.getProperty("currentRoom")?.toIntOrNull() ?: 0).coerceIn(0, rooms.lastIndex)
+            } else {
+                // Migrate legacy single-room save
+                val r = rooms[0]
+                var bg = p.getProperty("selectedBackground") ?: "background.png"
+                if (bg == "notebook.jpg" || !File("assets", bg).isFile) bg = "background.png"
+                r.background = bg
+                owned.mapNotNull { itemById(it) }.filter { it.isDecor }.forEach { r.placedIds.add(it.id) }
+                p.getProperty("order", "").split(",").filter { it.isNotBlank() }.forEach { id ->
+                    if (id in r.placedIds && id !in r.order) r.order.add(id)
+                }
+                r.placedIds.forEach { if (it !in r.order) r.order.add(it) }
+                p.getProperty("positions", "").split(",").filter { it.isNotBlank() }.forEach {
+                    val parts = it.split(":")
+                    if (parts.size == 3) {
+                        val fx = parts[1].toFloatOrNull()
+                        val fy = parts[2].toFloatOrNull()
+                        val id = URLDecoder.decode(parts[0], "UTF-8")
+                        if (fx != null && fy != null && itemById(id) != null) r.positions[id] = fx to fy
+                    }
+                }
+                p.getProperty("sizes", "").split(",").filter { it.isNotBlank() }.forEach {
+                    val parts = it.split(":")
+                    if (parts.size == 2) {
+                        val id = URLDecoder.decode(parts[0], "UTF-8")
+                        val s = parts[1].toFloatOrNull()
+                        if (s != null && itemById(id) != null) r.sizes[id] = s.coerceIn(0.07f, 1.0f)
+                    }
+                }
+            }
+            if (totalTasksCompleted < 0) totalTasksCompleted = tasks.count { it.complete }
+        } catch (_: Exception) {
+        }
+    }
+}

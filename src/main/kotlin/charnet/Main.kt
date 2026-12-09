@@ -1,0 +1,784 @@
+package charnet
+
+import androidx.compose.foundation.*
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.FilterQuality
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.toComposeImageBitmap
+import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntRect
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Window
+import androidx.compose.ui.window.application
+import androidx.compose.ui.window.rememberWindowState
+import java.io.File
+import kotlin.math.roundToInt
+
+// ---------------------------------------------------------------- Palette
+
+val TAN = Color(0xFFD9BC94)
+val BROWN = Color(0xFF3E2C2C)
+val PAPER = Color(0xFFF1ECE6)
+val CREAM = Color(0xFFFDF6E9)
+val ROSE = Color(0xFFE9B7A8)
+val ROSE_SOFT = Color(0xFFF7E1D8)
+
+private val BG_TOP = Color(0xFFEBD7B8)
+private val BG_BOTTOM = Color(0xFFD0AC80)
+
+enum class Screen { Room, Notebook, Focus, Break, Shop, Stats }
+
+val LocalEquipped = compositionLocalOf<List<String>> { emptyList() }
+
+fun main() = application {
+    val state = remember { AppState().also { it.load() } }
+    Window(
+        onCloseRequest = ::exitApplication,
+        title = "Charnet",
+        state = rememberWindowState(width = 480.dp, height = 840.dp)
+    ) {
+        MaterialTheme(
+            colorScheme = lightColorScheme(primary = BROWN, onPrimary = TAN, secondary = BROWN)
+        ) {
+            App(state)
+        }
+    }
+}
+
+@Composable
+fun App(state: AppState) {
+    var screen by remember { mutableStateOf(Screen.Room) }
+    var session by remember { mutableStateOf(listOf<Int>()) }
+    var locked by remember { mutableStateOf(0) }
+
+    val cozyBackdrop = Brush.verticalGradient(listOf(BG_TOP, TAN, BG_BOTTOM))
+
+    CompositionLocalProvider(LocalEquipped provides state.equipped.toList()) {
+        Box(Modifier.fillMaxSize().background(cozyBackdrop)) {
+            when (screen) {
+                Screen.Room -> RoomScreen(state) { screen = it }
+                Screen.Notebook -> NotebookScreen(
+                    state,
+                    back = { screen = Screen.Room },
+                    stats = { screen = Screen.Stats },
+                    start = { idx -> session = idx; screen = Screen.Focus }
+                )
+                Screen.Focus -> FocusScreen(
+                    state,
+                    session,
+                    onDone = { locked = state.finishFocus(session); screen = Screen.Break },
+                    onCancel = { screen = Screen.Notebook }
+                )
+                Screen.Break -> BreakScreen(state, locked) { screen = Screen.Notebook }
+                Screen.Shop -> ShopScreen(state) { screen = Screen.Room }
+                Screen.Stats -> StatsScreen(state) { screen = Screen.Room }
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------- UI helpers
+
+@Composable
+fun DarkButton(text: String, enabled: Boolean = true, modifier: Modifier = Modifier, onClick: () -> Unit) {
+    Button(
+        onClick = onClick,
+        enabled = enabled,
+        modifier = modifier,
+        shape = RoundedCornerShape(14.dp),
+        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+        colors = ButtonDefaults.buttonColors(
+            containerColor = BROWN, contentColor = TAN,
+            disabledContainerColor = BROWN.copy(alpha = 0.35f), disabledContentColor = TAN
+        )
+    ) { Text(text, fontWeight = FontWeight.Bold, maxLines = 1) }
+}
+
+@Composable
+fun SoftButton(text: String, enabled: Boolean = true, modifier: Modifier = Modifier, onClick: () -> Unit) {
+    Button(
+        onClick = onClick,
+        enabled = enabled,
+        modifier = modifier,
+        shape = RoundedCornerShape(14.dp),
+        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+        border = BorderStroke(1.dp, BROWN.copy(alpha = 0.35f)),
+        colors = ButtonDefaults.buttonColors(
+            containerColor = CREAM, contentColor = BROWN,
+            disabledContainerColor = CREAM.copy(alpha = 0.5f), disabledContentColor = BROWN.copy(alpha = 0.4f)
+        )
+    ) { Text(text, fontWeight = FontWeight.Bold, maxLines = 1) }
+}
+
+@Composable
+fun MiniButton(text: String, bg: Color = BROWN, fg: Color = TAN, modifier: Modifier = Modifier, onClick: () -> Unit) {
+    Box(
+        modifier
+            .clip(RoundedCornerShape(10.dp))
+            .background(bg)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 9.dp, vertical = 6.dp),
+        contentAlignment = Alignment.Center
+    ) { Text(text, color = fg, fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1) }
+}
+
+@Composable
+fun RoundIconButton(text: String, onClick: () -> Unit) {
+    Box(
+        Modifier.size(38.dp).shadow(3.dp, CircleShape).clip(CircleShape).background(BROWN).clickable(onClick = onClick),
+        contentAlignment = Alignment.Center
+    ) { Text(text, color = TAN, fontSize = 20.sp, fontWeight = FontWeight.ExtraBold) }
+}
+
+@Composable
+fun Panel(
+    modifier: Modifier = Modifier,
+    color: Color = CREAM,
+    content: @Composable ColumnScope.() -> Unit
+) {
+    Surface(
+        modifier = modifier,
+        shape = RoundedCornerShape(20.dp),
+        color = color,
+        shadowElevation = 3.dp,
+        border = BorderStroke(1.dp, BROWN.copy(alpha = 0.16f))
+    ) { Column(content = content) }
+}
+
+@Composable
+fun PointsPill(points: Int) {
+    Surface(
+        shape = RoundedCornerShape(999.dp),
+        color = CREAM,
+        shadowElevation = 2.dp,
+        border = BorderStroke(1.dp, BROWN.copy(alpha = 0.2f))
+    ) {
+        Row(Modifier.padding(horizontal = 14.dp, vertical = 7.dp), verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.size(10.dp).clip(CircleShape).background(ROSE))
+            Spacer(Modifier.width(8.dp))
+            Text("$points pts", fontWeight = FontWeight.ExtraBold, color = BROWN, fontSize = 14.sp)
+        }
+    }
+}
+
+@Composable
+fun ScreenHeader(title: String, onBack: (() -> Unit)? = null, trailing: @Composable RowScope.() -> Unit = {}) {
+    Box(Modifier.fillMaxWidth().height(44.dp)) {
+        if (onBack != null) Box(Modifier.align(Alignment.CenterStart)) { RoundIconButton("‹", onBack) }
+        Text(
+            title, Modifier.align(Alignment.Center),
+            fontSize = 22.sp, fontWeight = FontWeight.ExtraBold, color = BROWN
+        )
+        Row(Modifier.align(Alignment.CenterEnd), verticalAlignment = Alignment.CenterVertically, content = trailing)
+    }
+}
+
+fun fmt(s: Int) = "%02d : %02d".format(s / 60, s % 60)
+
+// ---------------------------------------------------------------- Asset loading
+
+class LoadedAsset(val bitmap: ImageBitmap) {
+    val bounds: IntRect by lazy { opaqueBounds(bitmap) }
+    val aspect: Float get() = bounds.width.toFloat() / bounds.height.coerceAtLeast(1)
+
+    private fun opaqueBounds(bmp: ImageBitmap): IntRect {
+        val w = bmp.width
+        val h = bmp.height
+        val px = IntArray(w * h)
+        bmp.readPixels(px, 0, 0, w, h, 0, w)
+        var minX = w
+        var minY = h
+        var maxX = -1
+        var maxY = -1
+        for (y in 0 until h) {
+            val row = y * w
+            for (x in 0 until w) {
+                if ((px[row + x] ushr 24) > 12) {
+                    if (x < minX) minX = x
+                    if (x > maxX) maxX = x
+                    if (y < minY) minY = y
+                    if (y > maxY) maxY = y
+                }
+            }
+        }
+        return if (maxX < 0) IntRect(0, 0, w, h) else IntRect(minX, minY, maxX + 1, maxY + 1)
+    }
+
+    fun palette(max: Int = 3): List<Pair<Color, Float>> {
+        val w = bitmap.width
+        val h = bitmap.height
+        val px = IntArray(w * h)
+        bitmap.readPixels(px, 0, 0, w, h, 0, w)
+        val counts = IntArray(512)
+        val sr = LongArray(512)
+        val sg = LongArray(512)
+        val sb = LongArray(512)
+        var total = 0
+        var i = 0
+        while (i < px.size) {
+            val p = px[i]
+            if ((p ushr 24) > 128) {
+                val r = (p shr 16) and 0xFF
+                val g = (p shr 8) and 0xFF
+                val b = p and 0xFF
+                val idx = ((r shr 5) shl 6) or ((g shr 5) shl 3) or (b shr 5)
+                counts[idx]++
+                sr[idx] += r.toLong()
+                sg[idx] += g.toLong()
+                sb[idx] += b.toLong()
+                total++
+            }
+            i += 3
+        }
+        if (total == 0) return emptyList()
+        fun avg(idx: Int) = Triple(
+            (sr[idx] / counts[idx]).toInt(), (sg[idx] / counts[idx]).toInt(), (sb[idx] / counts[idx]).toInt()
+        )
+        fun dist(a: Triple<Int, Int, Int>, b: Triple<Int, Int, Int>) =
+            Math.abs(a.first - b.first) + Math.abs(a.second - b.second) + Math.abs(a.third - b.third)
+
+        val ranked = counts.indices.filter { counts[it] > 0 }.sortedByDescending { counts[it] }
+        val chosen = mutableListOf<Int>()
+        for (idx in ranked) {
+            if (chosen.size >= max) break
+            if (counts[idx] * 100 / total < 4) break
+            val c = avg(idx)
+            if (chosen.none { dist(avg(it), c) < 110 }) chosen.add(idx)
+        }
+        if (chosen.isEmpty()) return emptyList()
+        val share = IntArray(chosen.size)
+        for (idx in ranked) {
+            val c = avg(idx)
+            val nearest = chosen.indices.minByOrNull { dist(avg(chosen[it]), c) } ?: continue
+            share[nearest] += counts[idx]
+        }
+        return chosen.indices.map { n ->
+            val (r, g, b) = avg(chosen[n])
+            Color(r, g, b) to share[n].toFloat() / total
+        }.sortedByDescending { it.second }
+    }
+}
+
+object Assets {
+    private const val MAX_SIDE = 1100
+    private val root = File("assets")
+    private val cache = HashMap<String, LoadedAsset?>()
+
+    fun has(name: String) = File(root, name).isFile
+
+    fun load(name: String): LoadedAsset? {
+        if (cache.containsKey(name)) return cache[name]
+        val loaded = read(name)
+        cache[name] = loaded
+        return loaded
+    }
+
+    private fun read(name: String): LoadedAsset? {
+        val file = File(root, name)
+        if (!file.isFile) return null
+        return runCatching {
+            val src = org.jetbrains.skia.Image.makeFromEncoded(file.readBytes())
+            val scale = minOf(1f, MAX_SIDE.toFloat() / maxOf(src.width, src.height))
+            val img = if (scale >= 1f) src else runCatching {
+                val tw = (src.width * scale).roundToInt().coerceAtLeast(1)
+                val th = (src.height * scale).roundToInt().coerceAtLeast(1)
+                val surface = org.jetbrains.skia.Surface.makeRasterN32Premul(tw, th)
+                surface.canvas.drawImageRect(
+                    src,
+                    org.jetbrains.skia.Rect.makeWH(src.width.toFloat(), src.height.toFloat()),
+                    org.jetbrains.skia.Rect.makeWH(tw.toFloat(), th.toFloat()),
+                    org.jetbrains.skia.FilterMipmap(org.jetbrains.skia.FilterMode.LINEAR, org.jetbrains.skia.MipmapMode.LINEAR),
+                    null,
+                    true
+                )
+                surface.makeImageSnapshot()
+            }.getOrDefault(src)
+            LoadedAsset(img.toComposeImageBitmap())
+        }.getOrNull()
+    }
+}
+
+@Composable
+private fun MissingArt(fileName: String, label: String, modifier: Modifier) {
+    Box(modifier.background(Color(0xFFE8D8BD)), contentAlignment = Alignment.Center) {
+        Text(
+            "$label\nadd assets/$fileName", color = BROWN, fontSize = 10.sp,
+            textAlign = TextAlign.Center, modifier = Modifier.padding(4.dp)
+        )
+    }
+}
+
+@Composable
+fun AssetImage(fileName: String, modifier: Modifier = Modifier, placeholder: String, contentScale: ContentScale = ContentScale.Crop) {
+    val asset = remember(fileName) { Assets.load(fileName) }
+    if (asset != null) {
+        Image(
+            bitmap = asset.bitmap, contentDescription = placeholder, modifier = modifier,
+            contentScale = contentScale, filterQuality = FilterQuality.Medium
+        )
+    } else {
+        MissingArt(fileName, placeholder, modifier)
+    }
+}
+
+@Composable
+fun TrimmedAsset(fileName: String, modifier: Modifier = Modifier, placeholder: String = "") {
+    val asset = remember(fileName) { Assets.load(fileName) }
+    if (asset == null) {
+        MissingArt(fileName, placeholder, modifier)
+        return
+    }
+    val b = asset.bounds
+    Canvas(modifier) {
+        val scale = minOf(size.width / b.width, size.height / b.height)
+        val dw = (b.width * scale).roundToInt().coerceAtLeast(1)
+        val dh = (b.height * scale).roundToInt().coerceAtLeast(1)
+        drawImage(
+            image = asset.bitmap,
+            srcOffset = IntOffset(b.left, b.top),
+            srcSize = IntSize(b.width, b.height),
+            dstOffset = IntOffset(((size.width - dw) / 2f).roundToInt(), ((size.height - dh) / 2f).roundToInt()),
+            dstSize = IntSize(dw, dh),
+            filterQuality = FilterQuality.Medium
+        )
+    }
+}
+
+@Composable
+fun CatFace(modifier: Modifier = Modifier) {
+    val asset = remember { Assets.load("cat.png") }
+    if (asset == null) {
+        MissingArt("cat.png", "Cat", modifier)
+        return
+    }
+    Canvas(modifier) {
+        val bw = asset.bitmap.width
+        val bh = asset.bitmap.height
+        val side = (bw * 0.62f).roundToInt()
+        drawImage(
+            image = asset.bitmap,
+            srcOffset = IntOffset((bw * 0.082f).roundToInt(), (bh * 0.145f).roundToInt()),
+            srcSize = IntSize(side, side),
+            dstOffset = IntOffset.Zero,
+            dstSize = IntSize(size.width.roundToInt(), size.height.roundToInt()),
+            filterQuality = FilterQuality.Medium
+        )
+    }
+}
+
+// ---------------------------------------------------------------- Cat
+
+@Composable
+fun CatView(equipped: Collection<String>, modifier: Modifier = Modifier) {
+    val worn = SHOP.filter { it.isWear && it.id in equipped }
+    Box(modifier.aspectRatio(0.75f)) {
+        worn.filter { it.layer == Layer.Behind }.forEach { WornLayer(it) }
+        AssetImage(
+            "cat.png",
+            Modifier.fillMaxSize().graphicsLayer {
+                translationX = size.width * CAT_SHIFT_X
+                translationY = size.height * CAT_SHIFT_Y
+            },
+            "Cat", ContentScale.Fit
+        )
+        worn.filter { it.layer == Layer.Front }.forEach { WornLayer(it) }
+    }
+}
+
+@Composable
+private fun WornLayer(item: ShopItem) {
+    val adjusted = item.adjScale != 1f || item.adjDx != 0f || item.adjDy != 0f
+    if (!adjusted) {
+        AssetImage(item.file, Modifier.fillMaxSize(), item.name, ContentScale.Fit)
+        return
+    }
+    val origin = remember(item.file) {
+        Assets.load(item.file)?.let { a ->
+            TransformOrigin(
+                (a.bounds.left + a.bounds.right) / 2f / a.bitmap.width,
+                (a.bounds.top + a.bounds.bottom) / 2f / a.bitmap.height
+            )
+        } ?: TransformOrigin.Center
+    }
+    AssetImage(
+        item.file,
+        Modifier.fillMaxSize().graphicsLayer {
+            transformOrigin = origin
+            scaleX = item.adjScale
+            scaleY = item.adjScale
+            translationX = size.width * item.adjDx
+            translationY = size.height * item.adjDy
+        },
+        item.name, ContentScale.Fit
+    )
+}
+
+// ---------------------------------------------------------------- Room
+
+private class Geo(val w: Dp, val h: Dp, val x: Dp, val y: Dp)
+
+private fun geometry(state: AppState, item: ShopItem, roomW: Dp, roomH: Dp): Geo {
+    val aspect = Assets.load(item.file)?.aspect ?: 1f
+    val (fx, fy) = state.itemPosition(item)
+    val w = roomW * state.itemScale(item)
+    val h = w / aspect
+    return Geo(w, h, roomW * fx - w / 2, roomH * fy - h / 2)
+}
+
+@Composable
+fun RoomScreen(state: AppState, go: (Screen) -> Unit) {
+    val density = LocalDensity.current
+    var selectedId by remember(state.currentRoomIndex) { mutableStateOf<String?>(null) }
+    var showNewRoomDialog by remember { mutableStateOf(false) }
+    var newRoomName by remember { mutableStateOf("") }
+    var wardrobeTab by remember { mutableStateOf(0) } // 0 = Outfits, 1 = Stowed Decor
+
+    val placed = state.placedDecor()
+    val stowed = state.stowedDecor()
+    val selected = placed.firstOrNull { it.id == selectedId }
+    val wearable = SHOP.filter { it.isWear && it.id in state.owned }
+
+    if (showNewRoomDialog) {
+        AlertDialog(
+            onDismissRequest = { showNewRoomDialog = false },
+            title = { Text("Create a New Room", fontWeight = FontWeight.Bold, color = BROWN) },
+            text = {
+                OutlinedTextField(
+                    value = newRoomName,
+                    onValueChange = { newRoomName = it },
+                    placeholder = { Text("e.g. Sunroom, Study, Attic...") },
+                    singleLine = true,
+                    shape = RoundedCornerShape(12.dp)
+                )
+            },
+            confirmButton = {
+                DarkButton("Create") {
+                    state.addRoom(newRoomName)
+                    newRoomName = ""
+                    selectedId = null
+                    showNewRoomDialog = false
+                }
+            },
+            dismissButton = {
+                SoftButton("Cancel") { showNewRoomDialog = false }
+            }
+        )
+    }
+
+    Column(
+        Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 12.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+            PointsPill(state.points)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                SoftButton("Reset") { selectedId = null; state.resetRoom() }
+                DarkButton("Shop") { go(Screen.Shop) }
+            }
+        }
+
+        // Room selector strip (+ New Room & Delete Room)
+        Spacer(Modifier.height(8.dp))
+        Row(
+            Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            LazyRow(
+                Modifier.weight(1f),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                itemsIndexed(state.rooms) { idx, room ->
+                    val active = idx == state.currentRoomIndex
+                    Row(
+                        Modifier
+                            .clip(RoundedCornerShape(999.dp))
+                            .background(if (active) BROWN else CREAM)
+                            .border(1.dp, BROWN.copy(alpha = 0.25f), RoundedCornerShape(999.dp))
+                            .clickable {
+                                selectedId = null
+                                state.switchRoom(idx)
+                            }
+                            .padding(horizontal = 12.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Text(
+                            room.name,
+                            color = if (active) TAN else BROWN,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1
+                        )
+                        if (active && state.rooms.size > 1) {
+                            Text(
+                                "✕",
+                                color = ROSE,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                modifier = Modifier.clickable {
+                                    selectedId = null
+                                    state.deleteRoom(idx)
+                                }
+                            )
+                        }
+                    }
+                }
+            }
+            MiniButton("+ Room") {
+                newRoomName = "Room ${state.rooms.size + 1}"
+                showNewRoomDialog = true
+            }
+        }
+
+        if (state.giftNotice) {
+            Panel(Modifier.fillMaxWidth().padding(top = 6.dp).clickable { state.giftNotice = false }, color = ROSE_SOFT) {
+                Text(
+                    "7-day streak! A doodle was added to your room. (tap to dismiss)",
+                    Modifier.padding(8.dp), color = BROWN, fontSize = 12.sp
+                )
+            }
+        }
+        Spacer(Modifier.height(8.dp))
+
+        val roomShape = RoundedCornerShape(28.dp)
+        BoxWithConstraints(
+            Modifier.fillMaxWidth().weight(1f)
+                .shadow(8.dp, roomShape)
+                .clip(roomShape)
+                .background(Color(0xFFF3E5CC))
+                .border(3.dp, BROWN, roomShape)
+        ) {
+            val w = maxWidth
+            val h = maxHeight
+            val roomPxW = with(density) { w.toPx() }.coerceAtLeast(1f)
+            val roomPxH = with(density) { h.toPx() }.coerceAtLeast(1f)
+
+            AssetImage(
+                state.selectedBackground,
+                Modifier.fillMaxSize().pointerInput(Unit) { detectTapGestures { selectedId = null } },
+                "Room background", ContentScale.Crop
+            )
+
+            placed.forEach { item ->
+                key("${state.currentRoomIndex}_${item.id}") {
+                    RoomItem(state, item, w, h, roomPxW, roomPxH, item.id == selectedId) { selectedId = item.id }
+                }
+            }
+
+            CatView(
+                state.equipped.toList(),
+                Modifier.align(Alignment.BottomCenter).offset(y = h * 0.06f).fillMaxHeight(0.8f)
+            )
+
+            if (selected != null) {
+                key("${state.currentRoomIndex}_handle_${selected.id}") { ResizeHandle(state, selected, w, h, roomPxW) }
+            }
+        }
+
+        Spacer(Modifier.height(8.dp))
+        Panel(Modifier.fillMaxWidth()) {
+            Row(Modifier.padding(horizontal = 10.dp, vertical = 7.dp).heightIn(min = 30.dp), verticalAlignment = Alignment.CenterVertically) {
+                if (selected != null) {
+                    Text(
+                        selected.name, Modifier.weight(1f), fontWeight = FontWeight.Bold, color = BROWN,
+                        fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        MiniButton("−") { state.resizeItem(selected.id, state.itemScale(selected) * 0.9f, persist = true) }
+                        MiniButton("+") { state.resizeItem(selected.id, state.itemScale(selected) * 1.1f, persist = true) }
+                        MiniButton("Front") { state.bringToFront(selected.id) }
+                        MiniButton("Back") { state.sendToBack(selected.id) }
+                        MiniButton("Remove", bg = Color(0xFFB5362F), fg = Color.White) {
+                            val id = selected.id
+                            selectedId = null
+                            state.removeFromActiveRoom(id)
+                        }
+                    }
+                } else {
+                    Text(
+                        "Tap an item to move, resize, or remove it from this room.",
+                        color = BROWN.copy(alpha = 0.75f), fontSize = 12.sp
+                    )
+                }
+            }
+        }
+
+        Spacer(Modifier.height(8.dp))
+        Panel(Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
+                Row(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(
+                            "Wardrobe (${wearable.size})",
+                            fontWeight = if (wardrobeTab == 0) FontWeight.ExtraBold else FontWeight.Normal,
+                            color = if (wardrobeTab == 0) BROWN else BROWN.copy(alpha = 0.55f),
+                            fontSize = 12.sp,
+                            modifier = Modifier.clickable { wardrobeTab = 0 }
+                        )
+                        Text("·", color = BROWN.copy(alpha = 0.4f), fontSize = 12.sp)
+                        Text(
+                            "Room Storage (${stowed.size})",
+                            fontWeight = if (wardrobeTab == 1) FontWeight.ExtraBold else FontWeight.Normal,
+                            color = if (wardrobeTab == 1) BROWN else BROWN.copy(alpha = 0.55f),
+                            fontSize = 12.sp,
+                            modifier = Modifier.clickable { wardrobeTab = 1 }
+                        )
+                    }
+                    if (wardrobeTab == 1 && stowed.isNotEmpty()) {
+                        Text("Tap to place", fontSize = 10.sp, color = BROWN.copy(alpha = 0.6f))
+                    }
+                }
+                Spacer(Modifier.height(4.dp))
+                if (wardrobeTab == 0) {
+                    if (wearable.isEmpty()) {
+                        Text("Buy cat outfits in the shop and they will show up here.", color = BROWN.copy(alpha = 0.7f), fontSize = 12.sp)
+                    } else {
+                        LazyRow(Modifier.fillMaxWidth().height(72.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            items(wearable, key = { it.id }) { o -> WearChip(o, o.id in state.equipped) { state.toggleOutfit(o.id) } }
+                        }
+                    }
+                } else {
+                    if (stowed.isEmpty()) {
+                        Text("All owned decor is placed in this room (or buy more in the Shop).", color = BROWN.copy(alpha = 0.7f), fontSize = 12.sp)
+                    } else {
+                        LazyRow(Modifier.fillMaxWidth().height(72.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            items(stowed, key = { it.id }) { d ->
+                                WearChip(d, false) {
+                                    state.placeInActiveRoom(d.id)
+                                    selectedId = d.id
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        Spacer(Modifier.height(8.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            DarkButton("Get to work !") { go(Screen.Notebook) }
+            SoftButton("Stats") { go(Screen.Stats) }
+        }
+    }
+}
+
+@Composable
+private fun WearChip(item: ShopItem, on: Boolean, onClick: () -> Unit) {
+    Column(Modifier.width(64.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+        Box(
+            Modifier.size(50.dp)
+                .clip(RoundedCornerShape(14.dp))
+                .background(if (on) ROSE_SOFT else PAPER)
+                .border(if (on) 2.dp else 1.dp, if (on) BROWN else BROWN.copy(alpha = 0.2f), RoundedCornerShape(14.dp))
+                .clickable(onClick = onClick)
+                .padding(6.dp)
+        ) { TrimmedAsset(item.file, Modifier.fillMaxSize(), item.name) }
+        Text(item.name, fontSize = 9.sp, color = BROWN, maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
+    }
+}
+
+@Composable
+private fun RoomItem(
+    state: AppState, item: ShopItem, roomW: Dp, roomH: Dp,
+    roomPxW: Float, roomPxH: Float, selected: Boolean, onSelect: () -> Unit
+) {
+    val g = geometry(state, item, roomW, roomH)
+    val (fx, fy) = state.itemPosition(item)
+    val currentFx by rememberUpdatedState(fx)
+    val currentFy by rememberUpdatedState(fy)
+    val currentFs by rememberUpdatedState(state.itemScale(item))
+
+    Box(
+        Modifier
+            .offset(x = g.x, y = g.y)
+            .size(g.w, g.h)
+            .then(
+                if (selected) Modifier.border(1.5.dp, BROWN.copy(alpha = 0.6f), RoundedCornerShape(10.dp)) else Modifier
+            )
+            .pointerInput(item.id) { detectTapGestures(onTap = { onSelect() }) }
+            .pointerInput(item.id) {
+                detectDragGestures(
+                    onDragStart = { onSelect() },
+                    onDragEnd = { state.save() },
+                    onDragCancel = { state.save() }
+                ) { change, dragAmount ->
+                    change.consume()
+                    state.moveItem(item.id, currentFx + dragAmount.x / roomPxW, currentFy + dragAmount.y / roomPxH)
+                }
+            }
+            .pointerInput(item.id) {
+                awaitPointerEventScope {
+                    while (true) {
+                        val event = awaitPointerEvent()
+                        if (event.type == PointerEventType.Scroll) {
+                            val dy = event.changes.first().scrollDelta.y
+                            state.resizeItem(item.id, currentFs * (1f - dy * 0.06f), persist = false)
+                            event.changes.forEach { it.consume() }
+                        }
+                    }
+                }
+            }
+    ) {
+        TrimmedAsset(item.file, Modifier.fillMaxSize(), item.name)
+    }
+}
+
+@Composable
+private fun ResizeHandle(state: AppState, item: ShopItem, roomW: Dp, roomH: Dp, roomPxW: Float) {
+    val g = geometry(state, item, roomW, roomH)
+    val aspect = Assets.load(item.file)?.aspect ?: 1f
+    val currentFs by rememberUpdatedState(state.itemScale(item))
+    val currentAspect by rememberUpdatedState(aspect)
+    Box(
+        Modifier
+            .offset(x = g.x + g.w - 12.dp, y = g.y + g.h - 12.dp)
+            .size(24.dp)
+            .shadow(3.dp, CircleShape)
+            .clip(CircleShape)
+            .background(BROWN)
+            .border(2.dp, CREAM, CircleShape)
+            .pointerInput(item.id) {
+                detectDragGestures(
+                    onDragEnd = { state.save() },
+                    onDragCancel = { state.save() }
+                ) { change, drag ->
+                    change.consume()
+                    val delta = (drag.x + drag.y * currentAspect) / 2f / roomPxW
+                    state.resizeItem(item.id, currentFs + delta)
+                }
+            }
+    )
+}
