@@ -10,8 +10,16 @@ import java.util.Properties
 const val POMODORO_POINTS = 20
 const val WIN_BOOST = 0.20 // +20% on the points earned if the mini-game is won
 
-data class Task(val title: String, val needed: Int, val done: Int = 0) {
+data class Bullet(val text: String, val done: Boolean = false)
+
+data class Task(
+    val title: String,
+    val needed: Int,
+    val done: Int = 0,
+    val bullets: List<Bullet> = emptyList()
+) {
     val complete get() = done >= needed
+    val remaining get() = (needed - done).coerceAtLeast(0)
 }
 
 enum class ItemKind { Decor, Wear, Background }
@@ -49,6 +57,8 @@ class RoomData(
     val placedIds = mutableStateListOf<String>()
     val positions = mutableStateMapOf<String, Pair<Float, Float>>()
     val sizes = mutableStateMapOf<String, Float>()
+    /** Height multiplier on top of the natural aspect ratio (1 = undistorted). Lets items be squished/stretched. */
+    val stretches = mutableStateMapOf<String, Float>()
     val order = mutableStateListOf<String>()
 }
 
@@ -66,7 +76,7 @@ val SHOP = listOf(
     ShopItem("frameorange", "Orange Frame", 80, ItemKind.Decor, "shop/frameorange.png", 0.78f, 0.52f, 0.30f),
     ShopItem("bug", "Blue Bug", 65, ItemKind.Decor, "shop/bug.png", 0.17f, 0.80f, 0.20f),
     ShopItem("teddy", "Jester Teddy", 110, ItemKind.Decor, "shop/teddy.png", 0.83f, 0.78f, 0.26f),
-    ShopItem("chidori", "Chidori Sketch", 90, ItemKind.Decor, "shop/chidori.png", 0.80f, 0.40f, 0.24f),
+    ShopItem("chidori", "Anime Figure", 90, ItemKind.Decor, "shop/chidori.png", 0.80f, 0.40f, 0.24f),
     ShopItem("window", "Gothic Window", 130, ItemKind.Decor, "shop/window.png", 0.50f, 0.32f, 0.36f),
     ShopItem("shelf", "White Bookshelf", 140, ItemKind.Decor, "shop/shelf.png", 0.18f, 0.58f, 0.26f),
     ShopItem("books1", "Crimson Books", 55, ItemKind.Decor, "shop/Books1.png", 0.18f, 0.35f, 0.16f),
@@ -74,8 +84,8 @@ val SHOP = listOf(
     ShopItem("books3", "Plum Books", 55, ItemKind.Decor, "shop/books3.png", 0.18f, 0.61f, 0.16f),
     ShopItem("plant", "Monstera Plant", 95, ItemKind.Decor, "shop/plant.png", 0.84f, 0.66f, 0.28f),
     ShopItem("kirby", "Kirby Plush", 105, ItemKind.Decor, "shop/Kirby.png", 0.24f, 0.76f, 0.20f),
-    ShopItem("mishmish", "Temple Boat Art", 150, ItemKind.Decor, "shop/mishmish.png", 0.50f, 0.30f, 0.34f),
-    ShopItem("spiderpunk", "Spider-Punk Poster", 150, ItemKind.Decor, "shop/spiderpunk.jpg", 0.74f, 0.32f, 0.30f),
+    ShopItem("mishmish", "Temple Cat Painting", 150, ItemKind.Decor, "shop/mishmish.png", 0.50f, 0.30f, 0.34f),
+    ShopItem("spiderpunk", "Superhero Poster", 150, ItemKind.Decor, "shop/spiderpunk.jpg", 0.74f, 0.32f, 0.30f),
 
     // ---- Cat wear, listed back-to-front (assets/shop/catacessories/) ----
     ShopItem("wingblue", "Frost Wings", 220, ItemKind.Wear, "$ACC/wingblue.png", layer = Layer.Behind, slot = "wings"),
@@ -192,6 +202,23 @@ class AppState {
 
     fun itemScale(item: ShopItem): Float = itemScale(item.id, item)
 
+    fun itemStretch(item: ShopItem): Float = activeRoom.stretches[item.id] ?: 1f
+
+    /** Squish / expand vertically only. */
+    fun stretchHeight(itemId: String, st: Float, persist: Boolean = false) {
+        activeRoom.stretches[itemId] = st.coerceIn(0.2f, 4f)
+        if (persist) save()
+    }
+
+    /** Change the width only, keeping the on-screen height the same. */
+    fun stretchWidth(item: ShopItem, newFs: Float) {
+        val oldFs = itemScale(item)
+        val fs = newFs.coerceIn(0.07f, 1.0f)
+        val st = (itemStretch(item) * oldFs / fs).coerceIn(0.2f, 4f)
+        activeRoom.sizes[item.id] = fs
+        activeRoom.stretches[item.id] = st
+    }
+
     fun moveItem(itemId: String, fx: Float, fy: Float) {
         activeRoom.positions[itemId] = fx.coerceIn(0.02f, 0.98f) to fy.coerceIn(0.02f, 0.98f)
     }
@@ -303,6 +330,7 @@ class AppState {
                     r.order.remove(id)
                     r.positions.remove(id)
                     r.sizes.remove(id)
+                    r.stretches.remove(id)
                 }
                 if (r.background == item.file) r.background = "background.png"
             }
@@ -317,6 +345,7 @@ class AppState {
                     r.order.remove(toDrop)
                     r.positions.remove(toDrop)
                     r.sizes.remove(toDrop)
+                    r.stretches.remove(toDrop)
                 }
             }
         }
@@ -331,6 +360,7 @@ class AppState {
         val r = activeRoom
         r.positions.clear()
         r.sizes.clear()
+        r.stretches.clear()
         r.order.clear()
         r.placedIds.forEach { id ->
             if (baseItemId(id).startsWith("frame")) r.order.add(0, id) else r.order.add(id)
@@ -345,6 +375,33 @@ class AppState {
 
     fun removeTask(i: Int) {
         tasks.removeAt(i)
+        save()
+    }
+
+    /** Adds more pomodoros to a task (this also re-opens a finished task). */
+    fun addSessions(i: Int, n: Int = 1) {
+        val t = tasks.getOrNull(i) ?: return
+        tasks[i] = t.copy(needed = t.needed + n.coerceAtLeast(1))
+        save()
+    }
+
+    fun addBullet(i: Int, text: String) {
+        val t = tasks.getOrNull(i) ?: return
+        val clean = text.trim()
+        if (clean.isEmpty()) return
+        tasks[i] = t.copy(bullets = t.bullets + Bullet(clean))
+        save()
+    }
+
+    fun toggleBullet(i: Int, j: Int) {
+        val t = tasks.getOrNull(i) ?: return
+        tasks[i] = t.copy(bullets = t.bullets.mapIndexed { k, b -> if (k == j) b.copy(done = !b.done) else b })
+        save()
+    }
+
+    fun removeBullet(i: Int, j: Int) {
+        val t = tasks.getOrNull(i) ?: return
+        tasks[i] = t.copy(bullets = t.bullets.filterIndexed { k, _ -> k != j })
         save()
     }
 
@@ -438,7 +495,10 @@ class AppState {
             p["equipped"] = equipped.joinToString(",")
             p["days"] = activeDays.joinToString(",")
             p["tasks"] = tasks.joinToString(";") {
-                "${URLEncoder.encode(it.title, "UTF-8")}|${it.needed}|${it.done}"
+                val bullets = it.bullets.joinToString(",") { b ->
+                    "${URLEncoder.encode(b.text, "UTF-8")}:${if (b.done) 1 else 0}"
+                }
+                "${URLEncoder.encode(it.title, "UTF-8")}|${it.needed}|${it.done}|$bullets"
             }
             p["stats"] = gameStats.entries.joinToString(",") {
                 "${URLEncoder.encode(it.key, "UTF-8")}:${it.value.first}:${it.value.second}"
@@ -454,6 +514,9 @@ class AppState {
                     "${URLEncoder.encode(it.key, "UTF-8")}:${it.value.first}:${it.value.second}"
                 }
                 p["room.$idx.sizes"] = r.sizes.entries.joinToString(",") {
+                    "${URLEncoder.encode(it.key, "UTF-8")}:${it.value}"
+                }
+                p["room.$idx.stretches"] = r.stretches.entries.joinToString(",") {
                     "${URLEncoder.encode(it.key, "UTF-8")}:${it.value}"
                 }
             }
@@ -504,9 +567,13 @@ class AppState {
                 .mapNotNull { runCatching { LocalDate.parse(it) }.getOrNull() })
             p.getProperty("tasks", "").split(";").filter { it.isNotBlank() }.forEach {
                 val parts = it.split("|")
-                if (parts.size == 3) tasks.add(
-                    Task(URLDecoder.decode(parts[0], "UTF-8"), parts[1].toInt(), parts[2].toInt())
-                )
+                if (parts.size >= 3) {
+                    val bullets = parts.getOrNull(3).orEmpty().split(",").filter { b -> b.isNotBlank() }.mapNotNull { b ->
+                        val bp = b.split(":")
+                        if (bp.size == 2) Bullet(URLDecoder.decode(bp[0], "UTF-8"), bp[1] == "1") else null
+                    }
+                    tasks.add(Task(URLDecoder.decode(parts[0], "UTF-8"), parts[1].toInt(), parts[2].toInt(), bullets))
+                }
             }
             p.getProperty("stats", "").split(",").filter { it.isNotBlank() }.forEach {
                 val parts = it.split(":")
@@ -547,6 +614,14 @@ class AppState {
                             val id = URLDecoder.decode(parts[0], "UTF-8")
                             val s = parts[1].toFloatOrNull()
                             if (s != null && itemById(id) != null) r.sizes[id] = s.coerceIn(0.07f, 1.0f)
+                        }
+                    }
+                    p.getProperty("room.$idx.stretches", "").split(",").filter { it.isNotBlank() }.forEach {
+                        val parts = it.split(":")
+                        if (parts.size == 2) {
+                            val id = URLDecoder.decode(parts[0], "UTF-8")
+                            val st = parts[1].toFloatOrNull()
+                            if (st != null && itemById(id) != null) r.stretches[id] = st.coerceIn(0.2f, 4f)
                         }
                     }
                     rooms.add(r)

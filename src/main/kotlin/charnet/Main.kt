@@ -96,7 +96,11 @@ fun App(state: AppState) {
                     onDone = { locked = state.finishFocus(session); screen = Screen.Break },
                     onCancel = { screen = Screen.Notebook }
                 )
-                Screen.Break -> BreakScreen(state, locked) { screen = Screen.Notebook }
+                Screen.Break -> BreakScreen(
+                    state, locked, session,
+                    onExit = { screen = Screen.Notebook },
+                    onContinue = { idx -> session = idx; screen = Screen.Focus }
+                )
                 Screen.Shop -> ShopScreen(state) { screen = Screen.Room }
                 Screen.Stats -> StatsScreen(state) { screen = Screen.Room }
             }
@@ -341,12 +345,22 @@ private fun MissingArt(fileName: String, label: String, modifier: Modifier) {
 }
 
 @Composable
-fun AssetImage(fileName: String, modifier: Modifier = Modifier, placeholder: String, contentScale: ContentScale = ContentScale.Crop) {
+fun AssetImage(
+    fileName: String,
+    modifier: Modifier = Modifier,
+    placeholder: String,
+    contentScale: ContentScale = ContentScale.Crop,
+    alignment: Alignment = Alignment.Center
+) {
     val asset = remember(fileName) { Assets.load(fileName) }
     if (asset != null) {
         Image(
-            bitmap = asset.bitmap, contentDescription = placeholder, modifier = modifier,
-            contentScale = contentScale, filterQuality = FilterQuality.Medium
+            bitmap = asset.bitmap,
+            contentDescription = placeholder,
+            modifier = modifier,
+            contentScale = contentScale,
+            alignment = alignment,
+            filterQuality = FilterQuality.Medium
         )
     } else {
         MissingArt(fileName, placeholder, modifier)
@@ -354,7 +368,7 @@ fun AssetImage(fileName: String, modifier: Modifier = Modifier, placeholder: Str
 }
 
 @Composable
-fun TrimmedAsset(fileName: String, modifier: Modifier = Modifier, placeholder: String = "") {
+fun TrimmedAsset(fileName: String, modifier: Modifier = Modifier, placeholder: String = "", fill: Boolean = false) {
     val asset = remember(fileName) { Assets.load(fileName) }
     if (asset == null) {
         MissingArt(fileName, placeholder, modifier)
@@ -363,8 +377,8 @@ fun TrimmedAsset(fileName: String, modifier: Modifier = Modifier, placeholder: S
     val b = asset.bounds
     Canvas(modifier) {
         val scale = minOf(size.width / b.width, size.height / b.height)
-        val dw = (b.width * scale).roundToInt().coerceAtLeast(1)
-        val dh = (b.height * scale).roundToInt().coerceAtLeast(1)
+        val dw = if (fill) size.width.roundToInt().coerceAtLeast(1) else (b.width * scale).roundToInt().coerceAtLeast(1)
+        val dh = if (fill) size.height.roundToInt().coerceAtLeast(1) else (b.height * scale).roundToInt().coerceAtLeast(1)
         drawImage(
             image = asset.bitmap,
             srcOffset = IntOffset(b.left, b.top),
@@ -453,7 +467,7 @@ private fun geometry(state: AppState, item: ShopItem, roomW: Dp, roomH: Dp): Geo
     val aspect = Assets.load(item.file)?.aspect ?: 1f
     val (fx, fy) = state.itemPosition(item)
     val w = roomW * state.itemScale(item)
-    val h = w / aspect
+    val h = w / aspect * state.itemStretch(item)
     return Geo(w, h, roomW * fx - w / 2, roomH * fy - h / 2)
 }
 
@@ -466,7 +480,6 @@ fun RoomScreen(state: AppState, go: (Screen) -> Unit) {
     var wardrobeTab by remember { mutableStateOf(0) } // 0 = Outfits, 1 = Stowed Decor
 
     val placed = state.placedDecor()
-    val stowed = state.stowedDecor()
     val decorGroups = state.ownedCounts.filterValues { it > 0 }
         .mapNotNull { (id, n) -> itemById(id)?.takeIf { it.isDecor }?.let { it to n } }
     val selected = placed.firstOrNull { it.id == selectedId }
@@ -499,199 +512,212 @@ fun RoomScreen(state: AppState, go: (Screen) -> Unit) {
         )
     }
 
-    Column(
+    BoxWithConstraints(
         Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 12.dp),
-        horizontalAlignment = Alignment.CenterHorizontally
+        contentAlignment = Alignment.Center
     ) {
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-            PointsPill(state.points)
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                SoftButton("Reset") { selectedId = null; state.resetRoom() }
-                DarkButton("Shop") { go(Screen.Shop) }
-            }
-        }
+        val isWideWindow = maxWidth > 640.dp
 
-        // Room selector strip (+ New Room & Delete Room)
-        Spacer(Modifier.height(8.dp))
-        Row(
-            Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        Column(
+            Modifier
+                .fillMaxHeight()
+                .then(if (isWideWindow) Modifier.widthIn(max = 580.dp) else Modifier.fillMaxWidth()),
+            horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            LazyRow(
-                Modifier.weight(1f),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalAlignment = Alignment.CenterVertically
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                PointsPill(state.points)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    SoftButton("Reset") { selectedId = null; state.resetRoom() }
+                    DarkButton("Shop") { go(Screen.Shop) }
+                }
+            }
+
+            // Room selector strip (+ New Room & Delete Room)
+            Spacer(Modifier.height(8.dp))
+            Row(
+                Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                itemsIndexed(state.rooms) { idx, room ->
-                    val active = idx == state.currentRoomIndex
-                    Row(
-                        Modifier
-                            .clip(RoundedCornerShape(999.dp))
-                            .background(if (active) BROWN else CREAM)
-                            .border(1.dp, BROWN.copy(alpha = 0.25f), RoundedCornerShape(999.dp))
-                            .clickable {
-                                selectedId = null
-                                state.switchRoom(idx)
-                            }
-                            .padding(horizontal = 12.dp, vertical = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        Text(
-                            room.name,
-                            color = if (active) TAN else BROWN,
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Bold,
-                            maxLines = 1
-                        )
-                        if (active && state.rooms.size > 1) {
-                            Text(
-                                "✕",
-                                color = ROSE,
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.ExtraBold,
-                                modifier = Modifier.clickable {
-                                    selectedId = null
-                                    state.deleteRoom(idx)
-                                }
-                            )
-                        }
-                    }
-                }
-            }
-            MiniButton("+ Room") {
-                newRoomName = "Room ${state.rooms.size + 1}"
-                showNewRoomDialog = true
-            }
-        }
-
-        if (state.giftNotice) {
-            Panel(Modifier.fillMaxWidth().padding(top = 6.dp).clickable { state.giftNotice = false }, color = ROSE_SOFT) {
-                Text(
-                    "7-day streak! A doodle was added to your room. (tap to dismiss)",
-                    Modifier.padding(8.dp), color = BROWN, fontSize = 12.sp
-                )
-            }
-        }
-        Spacer(Modifier.height(8.dp))
-
-        val roomShape = RoundedCornerShape(28.dp)
-        BoxWithConstraints(
-            Modifier.fillMaxWidth().weight(1f)
-                .shadow(8.dp, roomShape)
-                .clip(roomShape)
-                .background(Color(0xFFF3E5CC))
-                .border(3.dp, BROWN, roomShape)
-        ) {
-            val w = maxWidth
-            val h = maxHeight
-            val roomPxW = with(density) { w.toPx() }.coerceAtLeast(1f)
-            val roomPxH = with(density) { h.toPx() }.coerceAtLeast(1f)
-
-            AssetImage(
-                state.selectedBackground,
-                Modifier.fillMaxSize().pointerInput(Unit) { detectTapGestures { selectedId = null } },
-                "Room background", ContentScale.Crop
-            )
-
-            placed.forEach { item ->
-                key("${state.currentRoomIndex}_${item.id}") {
-                    RoomItem(state, item, w, h, roomPxW, roomPxH, item.id == selectedId) { selectedId = item.id }
-                }
-            }
-
-            CatView(
-                state.equipped.toList(),
-                Modifier.align(Alignment.BottomCenter).offset(y = h * 0.06f).fillMaxHeight(0.8f)
-            )
-
-            if (selected != null) {
-                key("${state.currentRoomIndex}_handle_${selected.id}") { ResizeHandle(state, selected, w, h, roomPxW) }
-            }
-        }
-
-        Spacer(Modifier.height(8.dp))
-        Panel(Modifier.fillMaxWidth()) {
-            Row(Modifier.padding(horizontal = 10.dp, vertical = 7.dp).heightIn(min = 30.dp), verticalAlignment = Alignment.CenterVertically) {
-                if (selected != null) {
-                    Text(
-                        selected.name, Modifier.weight(1f), fontWeight = FontWeight.Bold, color = BROWN,
-                        fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis
-                    )
-                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                        MiniButton("−") { state.resizeItem(selected.id, state.itemScale(selected) * 0.9f, persist = true) }
-                        MiniButton("+") { state.resizeItem(selected.id, state.itemScale(selected) * 1.1f, persist = true) }
-                        MiniButton("Front") { state.bringToFront(selected.id) }
-                        MiniButton("Back") { state.sendToBack(selected.id) }
-                        MiniButton("Remove", bg = Color(0xFFB5362F), fg = Color.White) {
-                            val id = selected.id
-                            selectedId = null
-                            state.removeFromActiveRoom(id)
-                        }
-                    }
-                } else {
-                    Text(
-                        "Tap an item to move, resize, or remove it from this room.",
-                        color = BROWN.copy(alpha = 0.75f), fontSize = 12.sp
-                    )
-                }
-            }
-        }
-
-        Spacer(Modifier.height(8.dp))
-        Panel(Modifier.fillMaxWidth()) {
-            Column(Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
-                Row(
-                    Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
+                LazyRow(
+                    Modifier.weight(1f),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text(
-                            "Wardrobe (${wearable.size})",
-                            fontWeight = if (wardrobeTab == 0) FontWeight.ExtraBold else FontWeight.Normal,
-                            color = if (wardrobeTab == 0) BROWN else BROWN.copy(alpha = 0.55f),
-                            fontSize = 12.sp,
-                            modifier = Modifier.clickable { wardrobeTab = 0 }
-                        )
-                        Text("·", color = BROWN.copy(alpha = 0.4f), fontSize = 12.sp)
-                        Text(
-                            "Room Decor (${decorGroups.sumOf { it.second }})",
-                            fontWeight = if (wardrobeTab == 1) FontWeight.ExtraBold else FontWeight.Normal,
-                            color = if (wardrobeTab == 1) BROWN else BROWN.copy(alpha = 0.55f),
-                            fontSize = 12.sp,
-                            modifier = Modifier.clickable { wardrobeTab = 1 }
-                        )
-                    }
-                    if (wardrobeTab == 1 && decorGroups.isNotEmpty()) {
-                        Text("Tap to place / remove", fontSize = 10.sp, color = BROWN.copy(alpha = 0.6f))
-                    }
-                }
-                Spacer(Modifier.height(4.dp))
-                if (wardrobeTab == 0) {
-                    if (wearable.isEmpty()) {
-                        Text("Buy cat outfits in the shop and they will show up here.", color = BROWN.copy(alpha = 0.7f), fontSize = 12.sp)
-                    } else {
-                        LazyRow(Modifier.fillMaxWidth().height(72.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            items(wearable, key = { it.id }) { o -> WearChip(o, o.id in state.equipped) { state.toggleOutfit(o.id) } }
+                    itemsIndexed(state.rooms) { idx, room ->
+                        val active = idx == state.currentRoomIndex
+                        Row(
+                            Modifier
+                                .clip(RoundedCornerShape(999.dp))
+                                .background(if (active) BROWN else CREAM)
+                                .border(1.dp, BROWN.copy(alpha = 0.25f), RoundedCornerShape(999.dp))
+                                .clickable {
+                                    selectedId = null
+                                    state.switchRoom(idx)
+                                }
+                                .padding(horizontal = 12.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Text(
+                                room.name,
+                                color = if (active) TAN else BROWN,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1
+                            )
+                            if (active && state.rooms.size > 1) {
+                                Text(
+                                    "✕",
+                                    color = ROSE,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    modifier = Modifier.clickable {
+                                        selectedId = null
+                                        state.deleteRoom(idx)
+                                    }
+                                )
+                            }
                         }
                     }
-                } else {
-                    if (decorGroups.isEmpty()) {
-                        Text("Buy decor in the Shop and it will show up here.", color = BROWN.copy(alpha = 0.7f), fontSize = 12.sp)
+                }
+                MiniButton("+ Room") {
+                    newRoomName = "Room ${state.rooms.size + 1}"
+                    showNewRoomDialog = true
+                }
+            }
+
+            if (state.giftNotice) {
+                Panel(Modifier.fillMaxWidth().padding(top = 6.dp).clickable { state.giftNotice = false }, color = ROSE_SOFT) {
+                    Text(
+                        "7-day streak! A doodle was added to your room. (tap to dismiss)",
+                        Modifier.padding(8.dp), color = BROWN, fontSize = 12.sp
+                    )
+                }
+            }
+            Spacer(Modifier.height(8.dp))
+
+            val roomShape = RoundedCornerShape(28.dp)
+            BoxWithConstraints(
+                Modifier
+                    .weight(1f)
+                    .then(if (isWideWindow) Modifier.aspectRatio(0.85f) else Modifier.fillMaxWidth())
+                    .shadow(8.dp, roomShape)
+                    .clip(roomShape)
+                    .background(Color(0xFFF3E5CC))
+                    .border(3.dp, BROWN, roomShape)
+            ) {
+                val w = maxWidth
+                val h = maxHeight
+                val roomPxW = with(density) { w.toPx() }.coerceAtLeast(1f)
+                val roomPxH = with(density) { h.toPx() }.coerceAtLeast(1f)
+
+                AssetImage(
+                    fileName = state.selectedBackground,
+                    modifier = Modifier.fillMaxSize().pointerInput(Unit) { detectTapGestures { selectedId = null } },
+                    placeholder = "Room background",
+                    contentScale = ContentScale.Crop,
+                    alignment = Alignment.BottomCenter
+                )
+
+                placed.forEach { item ->
+                    key("${state.currentRoomIndex}_${item.id}") {
+                        RoomItem(state, item, w, h, roomPxW, roomPxH, item.id == selectedId) { selectedId = item.id }
+                    }
+                }
+
+                CatView(
+                    state.equipped.toList(),
+                    Modifier.align(Alignment.BottomCenter).offset(y = h * 0.06f).fillMaxHeight(0.8f)
+                )
+
+                if (selected != null) {
+                    key("${state.currentRoomIndex}_handle_${selected.id}") { ResizeHandle(state, selected, w, h, roomPxW) }
+                }
+            }
+
+            Spacer(Modifier.height(8.dp))
+            Panel(Modifier.fillMaxWidth()) {
+                Row(Modifier.padding(horizontal = 10.dp, vertical = 7.dp).heightIn(min = 30.dp), verticalAlignment = Alignment.CenterVertically) {
+                    if (selected != null) {
+                        Text(
+                            selected.name, Modifier.weight(1f), fontWeight = FontWeight.Bold, color = BROWN,
+                            fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                            MiniButton("−") { state.resizeItem(selected.id, state.itemScale(selected) * 0.9f, persist = true) }
+                            MiniButton("+") { state.resizeItem(selected.id, state.itemScale(selected) * 1.1f, persist = true) }
+                            MiniButton("Front") { state.bringToFront(selected.id) }
+                            MiniButton("Back") { state.sendToBack(selected.id) }
+                            MiniButton("Remove", bg = Color(0xFFB5362F), fg = Color.White) {
+                                val id = selected.id
+                                selectedId = null
+                                state.removeFromActiveRoom(id)
+                            }
+                        }
                     } else {
-                        LazyRow(Modifier.fillMaxWidth().height(72.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            items(decorGroups, key = { it.first.id }) { group ->
-                                val d = group.first
-                                val hereIds = state.activeRoom.placedIds.filter { baseItemId(it) == d.id }
-                                WearChip(d, hereIds.isNotEmpty(), count = group.second) {
-                                    if (state.freeCopies(d.id) > 0) {
-                                        selectedId = state.placeInActiveRoom(d.id)
-                                    } else if (hereIds.isNotEmpty()) {
-                                        val last = hereIds.last()
-                                        if (selectedId == last) selectedId = null
-                                        state.removeFromActiveRoom(last)
+                        Text(
+                            "Tap an item to move, resize, or remove it from this room.",
+                            color = BROWN.copy(alpha = 0.75f), fontSize = 12.sp
+                        )
+                    }
+                }
+            }
+
+            Spacer(Modifier.height(8.dp))
+            Panel(Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text(
+                                "Wardrobe (${wearable.size})",
+                                fontWeight = if (wardrobeTab == 0) FontWeight.ExtraBold else FontWeight.Normal,
+                                color = if (wardrobeTab == 0) BROWN else BROWN.copy(alpha = 0.55f),
+                                fontSize = 12.sp,
+                                modifier = Modifier.clickable { wardrobeTab = 0 }
+                            )
+                            Text("·", color = BROWN.copy(alpha = 0.4f), fontSize = 12.sp)
+                            Text(
+                                "Room Decor (${decorGroups.sumOf { it.second }})",
+                                fontWeight = if (wardrobeTab == 1) FontWeight.ExtraBold else FontWeight.Normal,
+                                color = if (wardrobeTab == 1) BROWN else BROWN.copy(alpha = 0.55f),
+                                fontSize = 12.sp,
+                                modifier = Modifier.clickable { wardrobeTab = 1 }
+                            )
+                        }
+                        if (wardrobeTab == 1 && decorGroups.isNotEmpty()) {
+                            Text("Tap to place / remove", fontSize = 10.sp, color = BROWN.copy(alpha = 0.6f))
+                        }
+                    }
+                    Spacer(Modifier.height(4.dp))
+                    if (wardrobeTab == 0) {
+                        if (wearable.isEmpty()) {
+                            Text("Buy cat outfits in the shop and they will show up here.", color = BROWN.copy(alpha = 0.7f), fontSize = 12.sp)
+                        } else {
+                            LazyRow(Modifier.fillMaxWidth().height(72.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                items(wearable, key = { it.id }) { o -> WearChip(o, o.id in state.equipped) { state.toggleOutfit(o.id) } }
+                            }
+                        }
+                    } else {
+                        if (decorGroups.isEmpty()) {
+                            Text("Buy decor in the Shop and it will show up here.", color = BROWN.copy(alpha = 0.7f), fontSize = 12.sp)
+                        } else {
+                            LazyRow(Modifier.fillMaxWidth().height(72.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                items(decorGroups, key = { it.first.id }) { group ->
+                                    val d = group.first
+                                    val hereIds = state.activeRoom.placedIds.filter { baseItemId(it) == d.id }
+                                    WearChip(d, hereIds.isNotEmpty(), count = group.second) {
+                                        if (state.freeCopies(d.id) > 0) {
+                                            selectedId = state.placeInActiveRoom(d.id)
+                                        } else if (hereIds.isNotEmpty()) {
+                                            val last = hereIds.last()
+                                            if (selectedId == last) selectedId = null
+                                            state.removeFromActiveRoom(last)
+                                        }
                                     }
                                 }
                             }
@@ -699,12 +725,12 @@ fun RoomScreen(state: AppState, go: (Screen) -> Unit) {
                     }
                 }
             }
-        }
 
-        Spacer(Modifier.height(8.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            DarkButton("Get to work !") { go(Screen.Notebook) }
-            SoftButton("Stats") { go(Screen.Stats) }
+            Spacer(Modifier.height(8.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                DarkButton("Get to work !") { go(Screen.Notebook) }
+                SoftButton("Stats") { go(Screen.Stats) }
+            }
         }
     }
 }
@@ -778,7 +804,7 @@ private fun RoomItem(
                 }
             }
     ) {
-        TrimmedAsset(item.file, Modifier.fillMaxSize(), item.name)
+        TrimmedAsset(item.file, Modifier.fillMaxSize(), item.name, fill = true)
     }
 }
 
@@ -787,7 +813,10 @@ private fun ResizeHandle(state: AppState, item: ShopItem, roomW: Dp, roomH: Dp, 
     val g = geometry(state, item, roomW, roomH)
     val aspect = Assets.load(item.file)?.aspect ?: 1f
     val currentFs by rememberUpdatedState(state.itemScale(item))
+    val currentStretch by rememberUpdatedState(state.itemStretch(item))
     val currentAspect by rememberUpdatedState(aspect)
+
+    // Corner: resize keeping the current shape
     Box(
         Modifier
             .offset(x = g.x + g.w - 12.dp, y = g.y + g.h - 12.dp)
@@ -802,8 +831,49 @@ private fun ResizeHandle(state: AppState, item: ShopItem, roomW: Dp, roomH: Dp, 
                     onDragCancel = { state.save() }
                 ) { change, drag ->
                     change.consume()
-                    val delta = (drag.x + drag.y * currentAspect) / 2f / roomPxW
+                    val delta = (drag.x + drag.y * currentAspect / currentStretch) / 2f / roomPxW
                     state.resizeItem(item.id, currentFs + delta)
+                }
+            }
+    )
+
+    // Right edge: squish / expand horizontally
+    Box(
+        Modifier
+            .offset(x = g.x + g.w - 6.dp, y = g.y + g.h / 2 - 14.dp)
+            .size(12.dp, 28.dp)
+            .shadow(3.dp, RoundedCornerShape(6.dp))
+            .clip(RoundedCornerShape(6.dp))
+            .background(ROSE)
+            .border(2.dp, BROWN, RoundedCornerShape(6.dp))
+            .pointerInput(item.id) {
+                detectDragGestures(
+                    onDragEnd = { state.save() },
+                    onDragCancel = { state.save() }
+                ) { change, drag ->
+                    change.consume()
+                    state.stretchWidth(item, currentFs + drag.x / roomPxW)
+                }
+            }
+    )
+
+    // Bottom edge: squish / expand vertically
+    Box(
+        Modifier
+            .offset(x = g.x + g.w / 2 - 14.dp, y = g.y + g.h - 6.dp)
+            .size(28.dp, 12.dp)
+            .shadow(3.dp, RoundedCornerShape(6.dp))
+            .clip(RoundedCornerShape(6.dp))
+            .background(ROSE)
+            .border(2.dp, BROWN, RoundedCornerShape(6.dp))
+            .pointerInput(item.id) {
+                detectDragGestures(
+                    onDragEnd = { state.save() },
+                    onDragCancel = { state.save() }
+                ) { change, drag ->
+                    change.consume()
+                    val naturalHeightPx = (roomPxW * currentFs / currentAspect).coerceAtLeast(1f)
+                    state.stretchHeight(item.id, currentStretch + drag.y / naturalHeightPx)
                 }
             }
     )
