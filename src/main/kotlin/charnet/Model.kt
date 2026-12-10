@@ -115,7 +115,7 @@ fun itemById(id: String): ShopItem? {
 
 fun baseItemId(instanceOrItemId: String): String = instanceOrItemId.substringBefore('#')
 
-fun focusSeconds(s: AppState) = if (s.fastTimers) 20 else 25 * 60
+fun focusSeconds(s: AppState) = if (s.fastTimers) 2 else 25 * 60
 fun breakSeconds(s: AppState) = 5 * 60
 
 class AppState {
@@ -232,15 +232,13 @@ class AppState {
             .sortedBy { r.order.indexOf(it.id).let { i -> if (i < 0) Int.MAX_VALUE else i } }
     }
 
-    /** Owned decor NOT currently placed in the active room (stowed in inventory). */
+    /** Owned decor copies not placed in any room (stowed in inventory). */
     fun stowedDecor(): List<ShopItem> {
-        val r = activeRoom
         val result = mutableListOf<ShopItem>()
         for ((baseId, count) in ownedCounts) {
             if (count <= 0) continue
             val base = itemById(baseId)?.takeIf { it.isDecor } ?: continue
-            val placedCount = r.placedIds.count { baseItemId(it) == baseId }
-            val unplaced = (count - placedCount).coerceAtLeast(0)
+            val unplaced = (count - placedCount(baseId)).coerceAtLeast(0)
             repeat(unplaced) {
                 result.add(base)
             }
@@ -248,21 +246,35 @@ class AppState {
         return result
     }
 
-    fun placeInActiveRoom(itemId: String) {
+    /** How many copies of [baseId] are placed across every room (each owned copy can only be in one place). */
+    fun placedCount(baseId: String): Int =
+        rooms.sumOf { room -> room.placedIds.count { baseItemId(it) == baseId } }
+
+    /** Free (not placed anywhere) copies of an owned decor item. */
+    fun freeCopies(baseId: String): Int = (quantityOwned(baseId) - placedCount(baseId)).coerceAtLeast(0)
+
+    /** Places one free copy in the active room and returns the new instance id (or null if none free). */
+    fun placeInActiveRoom(itemId: String): String? {
         val baseId = baseItemId(itemId)
-        val item = itemById(baseId) ?: return
-        val totalOwned = quantityOwned(baseId)
-        if (!item.isDecor || totalOwned <= 0) return
+        val item = itemById(baseId) ?: return null
+        if (!item.isDecor || freeCopies(baseId) <= 0) return null
         val r = activeRoom
-        val placedCount = r.placedIds.count { baseItemId(it) == baseId }
-        if (placedCount >= totalOwned) return
 
         val instId = nextInstanceId(baseId, r)
         r.placedIds.add(instId)
         if (instId !in r.order) {
             if (baseId.startsWith("frame")) r.order.add(0, instId) else r.order.add(instId)
         }
+        // Extra copies of the same item are fanned out so they don't land exactly on top of each other.
+        if ('#' in instId && instId !in r.positions) {
+            val k = (instId.substringAfter('#').toIntOrNull() ?: 2) - 2
+            val side = if (k % 2 == 0) 1 else -1
+            val ring = k / 2 + 1
+            r.positions[instId] = (item.fx + side * 0.09f * ring).coerceIn(0.05f, 0.95f) to
+                    (item.fy + 0.04f * ring).coerceIn(0.05f, 0.95f)
+        }
         save()
+        return instId
     }
 
     /** Remove a decoration from the current room (keeps it in your inventory). */
