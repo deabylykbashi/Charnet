@@ -129,7 +129,7 @@ fun focusSeconds(s: AppState) = if (s.fastTimers) 2 else 25 * 60
 fun breakSeconds(s: AppState) = 5 * 60
 
 class AppState {
-    var points by mutableStateOf(200)
+    var points by mutableStateOf(0)
     var pomodoros by mutableStateOf(0)
     var totalTasksCompleted by mutableStateOf(0)
     var giftClaimed by mutableStateOf(false)

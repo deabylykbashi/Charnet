@@ -1,6 +1,6 @@
+
 product: jvm/app
 
-# Keep the existing src/main/kotlin/charnet layout while using Amper.
 layout: maven-like
 
 dependencies:
@@ -9,6 +9,7 @@ dependencies:
 
 settings:
   compose: enabled
+
   jvm:
     mainClass: charnet.MainKt
     jdk:

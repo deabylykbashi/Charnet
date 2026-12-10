@@ -295,40 +295,85 @@ class LoadedAsset(val bitmap: ImageBitmap) {
     }
 }
 
+
 object Assets {
     private const val MAX_SIDE = 1100
     private val root = File("assets")
     private val cache = HashMap<String, LoadedAsset?>()
 
-    fun has(name: String) = File(root, name).isFile
+    private fun readBytes(name: String): ByteArray? {
+        // First try loading from the JAR/classpath
+        val resourcePath = "assets/$name"
+
+        val resource = object {}.javaClass.classLoader
+            .getResourceAsStream(resourcePath)
+
+        if (resource != null) {
+            return resource.use { it.readBytes() }
+        }
+
+        // Fallback for running directly from IntelliJ
+        val file = File(root, name)
+
+        if (file.isFile) {
+            return file.readBytes()
+        }
+
+        return null
+    }
+
+    fun has(name: String): Boolean {
+        return readBytes(name) != null
+    }
 
     fun load(name: String): LoadedAsset? {
         if (cache.containsKey(name)) return cache[name]
+
         val loaded = read(name)
         cache[name] = loaded
+
         return loaded
     }
 
     private fun read(name: String): LoadedAsset? {
-        val file = File(root, name)
-        if (!file.isFile) return null
+        val bytes = readBytes(name) ?: return null
+
         return runCatching {
-            val src = org.jetbrains.skia.Image.makeFromEncoded(file.readBytes())
-            val scale = minOf(1f, MAX_SIDE.toFloat() / maxOf(src.width, src.height))
+            val src = org.jetbrains.skia.Image.makeFromEncoded(bytes)
+
+            val scale = minOf(
+                1f,
+                MAX_SIDE.toFloat() / maxOf(src.width, src.height)
+            )
+
             val img = if (scale >= 1f) src else runCatching {
                 val tw = (src.width * scale).roundToInt().coerceAtLeast(1)
                 val th = (src.height * scale).roundToInt().coerceAtLeast(1)
-                val surface = org.jetbrains.skia.Surface.makeRasterN32Premul(tw, th)
+
+                val surface =
+                    org.jetbrains.skia.Surface.makeRasterN32Premul(tw, th)
+
                 surface.canvas.drawImageRect(
                     src,
-                    org.jetbrains.skia.Rect.makeWH(src.width.toFloat(), src.height.toFloat()),
-                    org.jetbrains.skia.Rect.makeWH(tw.toFloat(), th.toFloat()),
-                    org.jetbrains.skia.FilterMipmap(org.jetbrains.skia.FilterMode.LINEAR, org.jetbrains.skia.MipmapMode.LINEAR),
+                    org.jetbrains.skia.Rect.makeWH(
+                        src.width.toFloat(),
+                        src.height.toFloat()
+                    ),
+                    org.jetbrains.skia.Rect.makeWH(
+                        tw.toFloat(),
+                        th.toFloat()
+                    ),
+                    org.jetbrains.skia.FilterMipmap(
+                        org.jetbrains.skia.FilterMode.LINEAR,
+                        org.jetbrains.skia.MipmapMode.LINEAR
+                    ),
                     null,
                     true
                 )
+
                 surface.makeImageSnapshot()
             }.getOrDefault(src)
+
             LoadedAsset(img.toComposeImageBitmap())
         }.getOrNull()
     }
