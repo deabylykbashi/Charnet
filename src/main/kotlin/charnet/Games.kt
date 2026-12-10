@@ -1712,7 +1712,7 @@ fun DinoGame(timeUp: Boolean, onFinish: (Boolean) -> Unit) {
         }
 
         HeartsPill(maxOf(lives, 0), 3, Modifier.align(Alignment.TopStart).padding(10.dp))
-        ScorePill("${world.score.roundToInt()} pts", Modifier.align(Alignment.TopEnd).padding(10.dp))
+        ScorePill("${world.score.roundToInt()} meters", Modifier.align(Alignment.TopEnd).padding(10.dp))
         Text(
             "Tap or press Space / Up to jump",
             Modifier.align(Alignment.BottomCenter).padding(bottom = 6.dp),
