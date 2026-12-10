@@ -1,6 +1,7 @@
 package charnet
 
 import androidx.compose.foundation.*
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.GridCells
@@ -14,7 +15,10 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -165,11 +169,16 @@ fun FocusScreen(state: AppState, session: List<Int>, onDone: () -> Unit, onCance
 
 // ---------------------------------------------------------------- Break (5 min mini-game)
 
+/** Lets a mini-game attach a line of detail (e.g. the answer) to the result screen. */
+val LocalGameDetail = compositionLocalOf<MutableState<String?>> { mutableStateOf<String?>(null) }
+
 @Composable
 fun BreakScreen(state: AppState, locked: Int, onExit: () -> Unit) {
     val game = remember { GAMES.random() }
     var left by remember { mutableStateOf(breakSeconds(state)) }
     var result by remember { mutableStateOf<Boolean?>(null) }
+    var gaveUp by remember { mutableStateOf(false) }
+    val detail = remember { mutableStateOf<String?>(null) }
     val bonus = (locked * WIN_BOOST).roundToInt()
 
     LaunchedEffect(result) {
@@ -203,30 +212,114 @@ fun BreakScreen(state: AppState, locked: Int, onExit: () -> Unit) {
         val gameShape = RoundedCornerShape(22.dp)
         Box(
             Modifier.weight(1f).fillMaxWidth()
+                .shadow(8.dp, gameShape)
                 .clip(gameShape)
                 .background(Color(0xFFF3E5CC))
-                .border(2.dp, BROWN, gameShape)
+                .border(3.dp, BROWN, gameShape)
         ) {
-            game.content(left <= 0, finish)
+            // Once a result exists, the game is told time is up so its loops stop.
+            CompositionLocalProvider(LocalGameDetail provides detail) {
+                game.content(left <= 0 || result != null, finish)
+            }
+            result?.let { won ->
+                ResultOverlay(
+                    won = won,
+                    title = when {
+                        won -> "You won!"
+                        gaveUp -> "You gave up"
+                        left <= 0 -> "Time's up!"
+                        else -> "Not this time"
+                    },
+                    subtitle = if (won) "+$bonus bonus points" else "Your $locked points are safe.",
+                    detail = if (won) null else detail.value,
+                    onExit = onExit
+                )
+            }
         }
         Spacer(Modifier.height(10.dp))
-        when (result) {
-            true -> Text("You won! +$bonus bonus points", fontWeight = FontWeight.Bold, color = BROWN)
-            false -> Text("Not this time — your $locked points are safe.", fontWeight = FontWeight.Bold, color = BROWN)
-            null -> Text("Break in progress…", color = BROWN, fontSize = 12.sp)
+        if (result == null) {
+            Text("Break in progress…", color = BROWN, fontSize = 12.sp)
+            Spacer(Modifier.height(6.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                SoftButton("Give up") {
+                    gaveUp = true
+                    finish(false)
+                }
+                DarkButton("Skip break", onClick = onExit)
+            }
+        } else {
+            DarkButton("Back to notebook", onClick = onExit)
         }
-        Spacer(Modifier.height(6.dp))
-        DarkButton(if (result == null) "Skip break" else "Back to notebook", onClick = onExit)
+    }
+}
+
+@Composable
+private fun ResultOverlay(won: Boolean, title: String, subtitle: String, detail: String?, onExit: () -> Unit) {
+    Box(
+        Modifier.fillMaxSize()
+            .background(BROWN.copy(alpha = 0.6f))
+            .pointerInput(Unit) { detectTapGestures { } },
+        contentAlignment = Alignment.Center
+    ) {
+        Panel(Modifier.padding(24.dp).widthIn(max = 320.dp), color = if (won) CREAM else PAPER) {
+            Column(
+                Modifier.fillMaxWidth().padding(horizontal = 22.dp, vertical = 20.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                Text(title, fontSize = 26.sp, fontWeight = FontWeight.ExtraBold, color = BROWN, textAlign = TextAlign.Center)
+                Spacer(Modifier.height(4.dp))
+                Surface(shape = RoundedCornerShape(999.dp), color = if (won) ROSE_SOFT else CREAM) {
+                    Text(
+                        subtitle, Modifier.padding(horizontal = 14.dp, vertical = 5.dp),
+                        fontSize = 13.sp, fontWeight = FontWeight.Bold, color = BROWN, textAlign = TextAlign.Center
+                    )
+                }
+                if (!detail.isNullOrBlank()) {
+                    Spacer(Modifier.height(10.dp))
+                    Text(detail, fontSize = 13.sp, color = BROWN.copy(alpha = 0.85f), textAlign = TextAlign.Center)
+                }
+                Spacer(Modifier.height(16.dp))
+                DarkButton("Back to notebook", onClick = onExit)
+            }
+        }
     }
 }
 
 // ---------------------------------------------------------------- Shop
 
+private val COIN_GOLD = Color(0xFFE0A93B)
+
+@Composable
+private fun ShopButton(text: String, enabled: Boolean, filled: Boolean = true, onClick: () -> Unit) {
+    Button(
+        onClick = onClick,
+        enabled = enabled,
+        modifier = Modifier.fillMaxWidth().height(34.dp),
+        shape = RoundedCornerShape(12.dp),
+        contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
+        border = if (filled) null else BorderStroke(1.dp, BROWN.copy(alpha = 0.35f)),
+        colors = ButtonDefaults.buttonColors(
+            containerColor = if (filled) BROWN else CREAM,
+            contentColor = if (filled) TAN else BROWN,
+            disabledContainerColor = if (filled) BROWN.copy(alpha = 0.3f) else CREAM.copy(alpha = 0.5f),
+            disabledContentColor = if (filled) TAN.copy(alpha = 0.8f) else BROWN.copy(alpha = 0.4f)
+        )
+    ) { Text(text, fontWeight = FontWeight.Bold, fontSize = 12.sp, maxLines = 1) }
+}
+
 @Composable
 fun ShopScreen(state: AppState, back: () -> Unit) {
     var tab by remember { mutableStateOf(ItemKind.Decor) }
+    var notice by remember { mutableStateOf<String?>(null) }
     val tabs = listOf(ItemKind.Decor to "Decor", ItemKind.Wear to "Cat wear", ItemKind.Background to "Walls")
     val shown = SHOP.filter { it.kind == tab }
+
+    LaunchedEffect(notice) {
+        if (notice != null) {
+            delay(2200)
+            notice = null
+        }
+    }
 
     Column(Modifier.fillMaxSize().padding(16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
         ScreenHeader("Shop", onBack = back) { PointsPill(state.points) }
@@ -247,7 +340,25 @@ fun ShopScreen(state: AppState, back: () -> Unit) {
                 }
             }
         }
-        Spacer(Modifier.height(12.dp))
+
+        // Purchase confirmation / hint strip
+        Spacer(Modifier.height(8.dp))
+        Panel(Modifier.fillMaxWidth().heightIn(min = 34.dp), color = if (notice != null) ROSE_SOFT else CREAM) {
+            Box(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp), contentAlignment = Alignment.CenterStart) {
+                Text(
+                    notice ?: when (tab) {
+                        ItemKind.Decor -> "Decor can be bought as many times as you like."
+                        ItemKind.Wear -> "Your cat can wear one item per slot."
+                        ItemKind.Background -> "Pick a wall for the room you're in."
+                    },
+                    color = BROWN.copy(alpha = if (notice != null) 1f else 0.7f),
+                    fontSize = 12.sp,
+                    fontWeight = if (notice != null) FontWeight.Bold else FontWeight.Normal
+                )
+            }
+        }
+        Spacer(Modifier.height(10.dp))
+
         LazyVerticalGrid(
             GridCells.Fixed(3),
             horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -255,25 +366,15 @@ fun ShopScreen(state: AppState, back: () -> Unit) {
             contentPadding = PaddingValues(bottom = 12.dp)
         ) {
             items(shown, key = { it.id }) { item ->
-                val owned = item.id in state.owned
+                val qty = state.quantityOwned(item.id)
+                val owned = qty > 0
                 val wearing = item.id in state.equipped
                 val isEquippedBg = item.isBackground && state.selectedBackground == item.file
+                val canAfford = state.points >= item.price
                 val label = when {
                     item.isBackground -> "wall"
                     item.isWear -> item.slot ?: "accessory"
                     else -> "decor"
-                }
-                val buttonLabel = when {
-                    !owned -> "${item.price} pts"
-                    item.isBackground -> if (isEquippedBg) "Active" else "Use"
-                    item.isWear -> if (wearing) "Take off" else "Wear"
-                    else -> "In room"
-                }
-                val buttonEnabled = when {
-                    !owned -> state.points >= item.price
-                    item.isBackground -> !isEquippedBg
-                    item.isWear -> true
-                    else -> false
                 }
 
                 Panel(Modifier.fillMaxWidth(), color = if (owned) CREAM else PAPER) {
@@ -281,27 +382,73 @@ fun ShopScreen(state: AppState, back: () -> Unit) {
                         Box(
                             Modifier.fillMaxWidth().height(92.dp)
                                 .clip(RoundedCornerShape(12.dp))
-                                .background(ROSE_SOFT.copy(alpha = 0.55f))
+                                .background(Brush.verticalGradient(listOf(ROSE_SOFT.copy(alpha = 0.8f), ROSE_SOFT.copy(alpha = 0.35f))))
                         ) {
                             if (item.isBackground) {
                                 AssetImage(item.file, Modifier.fillMaxSize(), item.name, ContentScale.Crop)
                             } else {
                                 TrimmedAsset(item.file, Modifier.fillMaxSize().padding(8.dp), item.name)
                             }
+                            // Owned-count badge (decor can stack; other kinds just show "Owned")
+                            if (owned) {
+                                Box(
+                                    Modifier.align(Alignment.TopEnd).padding(5.dp)
+                                        .clip(RoundedCornerShape(999.dp))
+                                        .background(if (item.isDecor) BROWN else SAGE)
+                                        .padding(horizontal = 7.dp, vertical = 2.dp)
+                                ) {
+                                    Text(
+                                        if (item.isDecor) "×$qty" else "Owned",
+                                        color = if (item.isDecor) TAN else Color.White,
+                                        fontSize = 10.sp, fontWeight = FontWeight.ExtraBold
+                                    )
+                                }
+                            }
                         }
-                        Spacer(Modifier.height(4.dp))
+                        Spacer(Modifier.height(5.dp))
                         Text(
                             item.name, fontSize = 12.sp, color = BROWN, fontWeight = FontWeight.Bold,
                             maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center
                         )
-                        Text(label, fontSize = 10.sp, color = BROWN.copy(alpha = 0.6f))
-                        Spacer(Modifier.height(4.dp))
-                        DarkButton(buttonLabel, enabled = buttonEnabled, modifier = Modifier.fillMaxWidth()) {
-                            when {
-                                !owned -> state.buy(item)
-                                item.isBackground -> state.selectBackground(item)
-                                item.isWear -> state.toggleOutfit(item.id)
-                                else -> {}
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(label, fontSize = 10.sp, color = BROWN.copy(alpha = 0.6f))
+                            if (item.price > 0 && (item.isDecor || !owned)) {
+                                Text("  ·  ", fontSize = 10.sp, color = BROWN.copy(alpha = 0.35f))
+                                Box(Modifier.size(8.dp).clip(CircleShape).background(COIN_GOLD))
+                                Spacer(Modifier.width(3.dp))
+                                Text(
+                                    "${item.price}", fontSize = 10.sp, fontWeight = FontWeight.ExtraBold,
+                                    color = if (canAfford) BROWN else Color(0xFFB5362F)
+                                )
+                            }
+                        }
+                        Spacer(Modifier.height(5.dp))
+
+                        when {
+                            // Decor: always buyable, copies stack
+                            item.isDecor -> ShopButton(
+                                text = if (owned) "Buy another" else "Buy · ${item.price}",
+                                enabled = canAfford
+                            ) {
+                                if (state.buy(item)) {
+                                    val total = state.quantityOwned(item.id)
+                                    notice = if (total > 1) "Bought another ${item.name} (you own $total)"
+                                    else "Bought ${item.name} — placed in your room"
+                                }
+                            }
+                            // Wear: buy once, then toggle
+                            item.isWear && !owned -> ShopButton("Buy · ${item.price}", canAfford) {
+                                if (state.buy(item)) notice = "Bought ${item.name}"
+                            }
+                            item.isWear -> ShopButton(if (wearing) "Take off" else "Wear", true, filled = !wearing) {
+                                state.toggleOutfit(item.id)
+                            }
+                            // Walls: buy once, then apply to the current room
+                            item.isBackground && !owned -> ShopButton("Buy · ${item.price}", canAfford) {
+                                if (state.buy(item)) notice = "Bought ${item.name} — applied to this room"
+                            }
+                            else -> ShopButton(if (isEquippedBg) "Active" else "Use", !isEquippedBg, filled = !isEquippedBg) {
+                                state.selectBackground(item)
                             }
                         }
                     }
@@ -355,7 +502,7 @@ fun StatsScreen(state: AppState, back: () -> Unit) {
                 border = BorderStroke(1.dp, BROWN.copy(alpha = 0.2f))
             ) {
                 Text(
-                    "🐾 $streak day streak",
+                    "$streak day streak",
                     Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
                     fontSize = 12.sp,
                     fontWeight = FontWeight.Bold,
@@ -371,7 +518,7 @@ fun StatsScreen(state: AppState, back: () -> Unit) {
             border = BorderStroke(1.dp, BROWN.copy(alpha = 0.16f))
         ) {
             Text(
-                "✨ Cozy Diary",
+                "Cozy Diary",
                 Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
                 fontSize = 11.sp,
                 fontWeight = FontWeight.Bold,
@@ -385,7 +532,6 @@ fun StatsScreen(state: AppState, back: () -> Unit) {
         // At-a-glance cards
         Row(Modifier.fillMaxWidth().padding(top = 14.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             StatSummaryCard(
-                icon = "🍓",
                 label = "Focus",
                 value = "${state.pomodoros}",
                 sub = "sessions",
@@ -393,7 +539,6 @@ fun StatsScreen(state: AppState, back: () -> Unit) {
                 modifier = Modifier.weight(1f)
             )
             StatSummaryCard(
-                icon = "☁️",
                 label = "Time",
                 value = "${focusHours}h ${focusMinutes}m",
                 sub = "focused",
@@ -401,7 +546,6 @@ fun StatsScreen(state: AppState, back: () -> Unit) {
                 modifier = Modifier.weight(1f)
             )
             StatSummaryCard(
-                icon = "🌼",
                 label = "Points",
                 value = "${state.points}",
                 sub = "treats",
@@ -423,7 +567,7 @@ fun StatsScreen(state: AppState, back: () -> Unit) {
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text("🌷 Cozy calendar", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = BROWN)
+                    Text("Cozy calendar", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = BROWN)
                     if (month != YearMonth.now()) {
                         TextButton(onClick = { month = YearMonth.now() }) {
                             Text("Today", color = MOSS, fontWeight = FontWeight.Bold, fontSize = 12.sp)
@@ -508,8 +652,8 @@ fun StatsScreen(state: AppState, back: () -> Unit) {
 
                 HorizontalDivider(Modifier.padding(vertical = 8.dp), color = BROWN.copy(alpha = 0.12f))
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    Text("🌿 ${state.activeDays.size} active day(s) · Best $bestStreak d", fontSize = 12.sp, color = BROWN)
-                    Text("🎀 ${state.totalTasksCompleted} tasks done", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = BROWN)
+                    Text("${state.activeDays.size} active day(s) · Best $bestStreak d", fontSize = 12.sp, color = BROWN)
+                    Text("${state.totalTasksCompleted} tasks done", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = BROWN)
                 }
             }
         }
@@ -538,7 +682,7 @@ fun StatsScreen(state: AppState, back: () -> Unit) {
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text("🌸 Little badges", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = BROWN)
+                    Text("Little badges", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = BROWN)
                     Surface(
                         shape = RoundedCornerShape(999.dp),
                         color = BLUSH_SOFT
@@ -563,7 +707,11 @@ fun StatsScreen(state: AppState, back: () -> Unit) {
                             .padding(horizontal = 10.dp, vertical = 7.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text(if (unlocked) "🌼" else "🤍", fontSize = 17.sp)
+                        Box(
+                            Modifier.size(14.dp).clip(CircleShape)
+                                .background(if (unlocked) SAGE else Color.Transparent)
+                                .border(1.5.dp, if (unlocked) SAGE else BROWN.copy(alpha = 0.3f), CircleShape)
+                        )
                         Spacer(Modifier.width(10.dp))
                         Column(Modifier.weight(1f)) {
                             Text(name, fontWeight = FontWeight.Bold, color = BROWN, fontSize = 13.sp)
@@ -599,7 +747,7 @@ fun StatsScreen(state: AppState, back: () -> Unit) {
             border = BorderStroke(1.dp, BROWN.copy(alpha = 0.18f))
         ) {
             Column(Modifier.padding(14.dp)) {
-                Text("🧸 Playtime corner", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = BROWN)
+                Text("Playtime corner", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = BROWN)
                 Spacer(Modifier.height(4.dp))
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                     Text("$totalWins wins / $totalGames games · $winRate% win rate", fontSize = 12.sp, color = BROWN)
@@ -634,7 +782,7 @@ fun StatsScreen(state: AppState, back: () -> Unit) {
             border = BorderStroke(1.dp, BROWN.copy(alpha = 0.18f))
         ) {
             Column(Modifier.padding(14.dp)) {
-                Text("💌 Daily treat goal", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = BROWN)
+                Text("Daily treat goal", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = BROWN)
                 Spacer(Modifier.height(4.dp))
                 Text(
                     "Finish one focus session today to keep your streak cozy. Current streak: $streak day(s).",
@@ -651,7 +799,7 @@ fun StatsScreen(state: AppState, back: () -> Unit) {
                 )
                 Spacer(Modifier.height(6.dp))
                 Text(
-                    if (state.giftClaimed) "🎁 Your 7-day calendar gift is in your room!"
+                    if (state.giftClaimed) "Your 7-day calendar gift is in your room!"
                     else "$giftProgress / 7 days to unlock your calendar gift",
                     fontSize = 12.sp,
                     fontWeight = FontWeight.Bold,
@@ -665,7 +813,6 @@ fun StatsScreen(state: AppState, back: () -> Unit) {
 
 @Composable
 private fun StatSummaryCard(
-    icon: String,
     label: String,
     value: String,
     sub: String,
@@ -679,7 +826,7 @@ private fun StatSummaryCard(
         border = BorderStroke(1.dp, BROWN.copy(alpha = 0.18f))
     ) {
         Column(Modifier.padding(12.dp)) {
-            Text("$icon $label", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = BROWN.copy(alpha = 0.85f))
+            Text(label, fontSize = 12.sp, fontWeight = FontWeight.Bold, color = BROWN.copy(alpha = 0.85f))
             Spacer(Modifier.height(3.dp))
             Text(value, fontSize = 21.sp, fontWeight = FontWeight.ExtraBold, color = BROWN)
             Text(sub, fontSize = 11.sp, color = BROWN.copy(alpha = 0.7f))

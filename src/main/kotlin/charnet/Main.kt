@@ -181,7 +181,12 @@ fun PointsPill(points: Int) {
         border = BorderStroke(1.dp, BROWN.copy(alpha = 0.2f))
     ) {
         Row(Modifier.padding(horizontal = 14.dp, vertical = 7.dp), verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.size(10.dp).clip(CircleShape).background(ROSE))
+            Box(
+                Modifier.size(16.dp).clip(CircleShape)
+                    .background(Brush.linearGradient(listOf(Color(0xFFFFE08A), Color(0xFFE0A93B))))
+                    .border(1.5.dp, Color(0xFFB07A1E), CircleShape),
+                contentAlignment = Alignment.Center
+            ) { Box(Modifier.size(6.dp).clip(CircleShape).background(Color(0xFFFFF3C4).copy(alpha = 0.9f))) }
             Spacer(Modifier.width(8.dp))
             Text("$points pts", fontWeight = FontWeight.ExtraBold, color = BROWN, fontSize = 14.sp)
         }
@@ -462,6 +467,8 @@ fun RoomScreen(state: AppState, go: (Screen) -> Unit) {
 
     val placed = state.placedDecor()
     val stowed = state.stowedDecor()
+    val decorGroups = state.ownedCounts.filterValues { it > 0 }
+        .mapNotNull { (id, n) -> itemById(id)?.takeIf { it.isDecor }?.let { it to n } }
     val selected = placed.firstOrNull { it.id == selectedId }
     val wearable = SHOP.filter { it.isWear && it.id in state.owned }
 
@@ -650,15 +657,15 @@ fun RoomScreen(state: AppState, go: (Screen) -> Unit) {
                         )
                         Text("·", color = BROWN.copy(alpha = 0.4f), fontSize = 12.sp)
                         Text(
-                            "Room Storage (${stowed.size})",
+                            "Room Decor (${decorGroups.sumOf { it.second }})",
                             fontWeight = if (wardrobeTab == 1) FontWeight.ExtraBold else FontWeight.Normal,
                             color = if (wardrobeTab == 1) BROWN else BROWN.copy(alpha = 0.55f),
                             fontSize = 12.sp,
                             modifier = Modifier.clickable { wardrobeTab = 1 }
                         )
                     }
-                    if (wardrobeTab == 1 && stowed.isNotEmpty()) {
-                        Text("Tap to place", fontSize = 10.sp, color = BROWN.copy(alpha = 0.6f))
+                    if (wardrobeTab == 1 && decorGroups.isNotEmpty()) {
+                        Text("Tap to place / remove", fontSize = 10.sp, color = BROWN.copy(alpha = 0.6f))
                     }
                 }
                 Spacer(Modifier.height(4.dp))
@@ -671,14 +678,21 @@ fun RoomScreen(state: AppState, go: (Screen) -> Unit) {
                         }
                     }
                 } else {
-                    if (stowed.isEmpty()) {
-                        Text("All owned decor is placed in this room (or buy more in the Shop).", color = BROWN.copy(alpha = 0.7f), fontSize = 12.sp)
+                    if (decorGroups.isEmpty()) {
+                        Text("Buy decor in the Shop and it will show up here.", color = BROWN.copy(alpha = 0.7f), fontSize = 12.sp)
                     } else {
                         LazyRow(Modifier.fillMaxWidth().height(72.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            items(stowed, key = { it.id }) { d ->
-                                WearChip(d, false) {
-                                    state.placeInActiveRoom(d.id)
-                                    selectedId = d.id
+                            items(decorGroups, key = { it.first.id }) { group ->
+                                val d = group.first
+                                val hereIds = state.activeRoom.placedIds.filter { baseItemId(it) == d.id }
+                                WearChip(d, hereIds.isNotEmpty(), count = group.second) {
+                                    if (state.freeCopies(d.id) > 0) {
+                                        selectedId = state.placeInActiveRoom(d.id)
+                                    } else if (hereIds.isNotEmpty()) {
+                                        val last = hereIds.last()
+                                        if (selectedId == last) selectedId = null
+                                        state.removeFromActiveRoom(last)
+                                    }
                                 }
                             }
                         }
@@ -696,16 +710,28 @@ fun RoomScreen(state: AppState, go: (Screen) -> Unit) {
 }
 
 @Composable
-private fun WearChip(item: ShopItem, on: Boolean, onClick: () -> Unit) {
+private fun WearChip(item: ShopItem, on: Boolean, count: Int = 1, onClick: () -> Unit) {
     Column(Modifier.width(64.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-        Box(
-            Modifier.size(50.dp)
-                .clip(RoundedCornerShape(14.dp))
-                .background(if (on) ROSE_SOFT else PAPER)
-                .border(if (on) 2.dp else 1.dp, if (on) BROWN else BROWN.copy(alpha = 0.2f), RoundedCornerShape(14.dp))
-                .clickable(onClick = onClick)
-                .padding(6.dp)
-        ) { TrimmedAsset(item.file, Modifier.fillMaxSize(), item.name) }
+        Box(Modifier.size(54.dp)) {
+            Box(
+                Modifier.size(50.dp).align(Alignment.BottomStart)
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(if (on) ROSE_SOFT else PAPER)
+                    .border(if (on) 2.dp else 1.dp, if (on) BROWN else BROWN.copy(alpha = 0.2f), RoundedCornerShape(14.dp))
+                    .clickable(onClick = onClick)
+                    .padding(6.dp)
+            ) { TrimmedAsset(item.file, Modifier.fillMaxSize(), item.name) }
+            if (count > 1) {
+                Box(
+                    Modifier.align(Alignment.TopEnd)
+                        .clip(RoundedCornerShape(999.dp))
+                        .background(BROWN)
+                        .border(1.5.dp, CREAM, RoundedCornerShape(999.dp))
+                        .padding(horizontal = 6.dp, vertical = 1.dp),
+                    contentAlignment = Alignment.Center
+                ) { Text("×$count", color = TAN, fontSize = 9.sp, fontWeight = FontWeight.ExtraBold) }
+            }
+        }
         Text(item.name, fontSize = 9.sp, color = BROWN, maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
     }
 }
