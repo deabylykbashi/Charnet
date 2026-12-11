@@ -1,5 +1,6 @@
 package charnet
 
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.*
@@ -29,7 +30,7 @@ import androidx.compose.ui.graphics.toComposeImageBitmap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
-import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.graphics.skiaCanvas
 import androidx.compose.ui.input.key.*
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
@@ -68,6 +69,18 @@ val GAMES = listOf(
 private val GAME_CARD_BG = Color(0xFFF6ECDA)
 private val GAME_CARD_ALT = Color(0xFFECE0C8)
 private val ACCENT_RED = Color(0xFFB5362F)
+
+/** Plain ruled page: no side margin, so content sits dead centre. */
+private fun Modifier.notebookPage(): Modifier = background(Color(0xFFFBF3DF)).drawBehind {
+    val w = size.width
+    val h = size.height
+    val gap = h / 14f
+    var y = gap
+    while (y < h) {
+        drawLine(Color(0xFF8FAFC4).copy(alpha = 0.45f), Offset(0f, y), Offset(w, y), 2f)
+        y += gap
+    }
+}
 
 @Composable
 private fun AttemptDots(used: Int, total: Int) {
@@ -120,10 +133,10 @@ private fun evaluate(guess: String, answer: String): List<Int> {
     return res
 }
 
-private val GREEN_C = Color(0xFF538D4E)
-private val YELLOW_C = Color(0xFFB59F3B)
-private val DARK_C = Color(0xFF3A3A3C)
-private val EMPTY_C = Color(0xFFE6D5B8)
+private val GREEN_C = Color(0xFF8FA866)
+private val YELLOW_C = Color(0xFFDDB45A)
+private val DARK_C = Color(0xFFA09082)
+private val EMPTY_C = Color(0xFFFFFAEC)
 
 private fun stateColor(s: Int?) = when (s) {
     2 -> GREEN_C
@@ -155,10 +168,11 @@ fun WordleGame(timeUp: Boolean, onFinish: (Boolean) -> Unit) {
     var over by remember { mutableStateOf(false) }
     var msg by remember { mutableStateOf("") }
     val detail = LocalGameDetail.current
+    LaunchedEffect(Unit) { detail.value = "The word was $answer" }
 
     LaunchedEffect(Unit) {
         delay(50)
-        runCatching { focus.requestFocus() }
+        try { focus.requestFocus() } catch (_: Exception) {}
     }
 
     LaunchedEffect(timeUp) {
@@ -222,7 +236,7 @@ fun WordleGame(timeUp: Boolean, onFinish: (Boolean) -> Unit) {
             .focusable()
             .pointerInput(Unit) {
                 detectTapGestures(onPress = {
-                    runCatching { focus.requestFocus() }
+                    try { focus.requestFocus() } catch (_: Exception) {}
                 })
             }
             .onPreviewKeyEvent { event ->
@@ -247,11 +261,12 @@ fun WordleGame(timeUp: Boolean, onFinish: (Boolean) -> Unit) {
                     }
                 }
             }
-            .padding(10.dp),
+            .notebookPage()
+            .padding(horizontal = 16.dp, vertical = 10.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         Text(
-            "Guess ${minOf(guesses.size + 1, 8)} / 8 · Type A-Z or tap keys",
+            "Guess ${minOf(guesses.size + 1, 8)} / 8",
             fontSize = 11.sp,
             fontWeight = FontWeight.SemiBold,
             color = BROWN.copy(alpha = 0.8f)
@@ -273,19 +288,19 @@ fun WordleGame(timeUp: Boolean, onFinish: (Boolean) -> Unit) {
                     Box(
                         Modifier
                             .size(34.dp)
-                            .shadow(if (ev != null) 2.dp else 0.dp, RoundedCornerShape(7.dp))
-                            .clip(RoundedCornerShape(7.dp))
+                            .clip(RoundedCornerShape(4.dp))
                             .background(tileColor)
                             .border(
-                                if (typing) 2.dp else 1.dp,
-                                if (typing) BROWN else BROWN.copy(alpha = 0.25f),
-                                RoundedCornerShape(7.dp)
+                                if (typing) 2.dp else 1.5.dp,
+                                BROWN.copy(alpha = if (typing) 1f else 0.55f),
+                                RoundedCornerShape(4.dp)
                             ),
                         contentAlignment = Alignment.Center
                     ) {
                         Text(
                             letter,
-                            fontWeight = FontWeight.ExtraBold,
+                            fontFamily = TitleFont,
+                            fontWeight = FontWeight.Black,
                             fontSize = 18.sp,
                             color = if (ev != null) Color.White else BROWN
                         )
@@ -302,8 +317,7 @@ fun WordleGame(timeUp: Boolean, onFinish: (Boolean) -> Unit) {
 
         Surface(
             shape = RoundedCornerShape(12.dp),
-            color = GAME_CARD_BG,
-            border = BorderStroke(1.dp, BROWN.copy(alpha = 0.22f)),
+            color = Color.Transparent,
             modifier = Modifier.fillMaxWidth()
         ) {
             Column(
@@ -322,7 +336,7 @@ fun WordleGame(timeUp: Boolean, onFinish: (Boolean) -> Unit) {
                                     .clip(RoundedCornerShape(6.dp))
                                     .background(BROWN)
                                     .clickable(enabled = !over) {
-                                        runCatching { focus.requestFocus() }
+                                        try { focus.requestFocus() } catch (_: Exception) {}
                                         submit()
                                     }
                                     .padding(horizontal = 8.dp, vertical = 8.dp),
@@ -337,7 +351,7 @@ fun WordleGame(timeUp: Boolean, onFinish: (Boolean) -> Unit) {
                                 2 -> GREEN_C
                                 1 -> YELLOW_C
                                 0 -> DARK_C
-                                else -> Color(0xFFEAE0CE)
+                                else -> EMPTY_C
                             }
                             val keyFg = if (st != null) Color.White else BROWN
                             Box(
@@ -346,9 +360,9 @@ fun WordleGame(timeUp: Boolean, onFinish: (Boolean) -> Unit) {
                                     .height(32.dp)
                                     .clip(RoundedCornerShape(6.dp))
                                     .background(keyBg)
-                                    .border(1.dp, BROWN.copy(alpha = 0.2f), RoundedCornerShape(6.dp))
+                                    .border(1.dp, BROWN.copy(alpha = 0.45f), RoundedCornerShape(6.dp))
                                     .clickable(enabled = !over) {
-                                        runCatching { focus.requestFocus() }
+                                        try { focus.requestFocus() } catch (_: Exception) {}
                                         pushLetter(ch)
                                     },
                                 contentAlignment = Alignment.Center
@@ -360,9 +374,9 @@ fun WordleGame(timeUp: Boolean, onFinish: (Boolean) -> Unit) {
                             Box(
                                 Modifier
                                     .clip(RoundedCornerShape(6.dp))
-                                    .background(Color(0xFFDCCBB0))
+                                    .background(Color(0xFFF2D77F))
                                     .clickable(enabled = !over) {
-                                        runCatching { focus.requestFocus() }
+                                        try { focus.requestFocus() } catch (_: Exception) {}
                                         backspace()
                                     }
                                     .padding(horizontal = 8.dp, vertical = 8.dp),
@@ -497,7 +511,6 @@ private val FLAGS = listOf(
     FlagAsset("Hungary", "hu"),
     FlagAsset("Indonesia", "id"),
     FlagAsset("Ireland", "ie"),
-    FlagAsset("Israel", "il"),
     FlagAsset("Isle of Man", "im"),
     FlagAsset("India", "in"),
     FlagAsset("British Indian Ocean Territory", "io"),
@@ -688,7 +701,7 @@ private fun FlagAssetImage(flag: FlagAsset, modifier: Modifier = Modifier) {
         Canvas(modifier) {
             svgDom.setContainerSize(this.size.width, this.size.height)
             drawIntoCanvas { canvas ->
-                svgDom.render(canvas.nativeCanvas)
+                svgDom.render(canvas.skiaCanvas)
             }
         }
     } else {
@@ -809,6 +822,7 @@ fun FlagGame(timeUp: Boolean, onFinish: (Boolean) -> Unit) {
     var over by remember { mutableStateOf(false) }
     var msg by remember { mutableStateOf("") }
     val detail = LocalGameDetail.current
+    LaunchedEffect(Unit) { detail.value = "It was ${flag.name}" }
 
     LaunchedEffect(timeUp) {
         if (timeUp && !over) {
@@ -841,7 +855,7 @@ fun FlagGame(timeUp: Boolean, onFinish: (Boolean) -> Unit) {
         }
     }
 
-    Column(Modifier.fillMaxSize().padding(12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+    Column(Modifier.fillMaxSize().notebookPage().padding(horizontal = 16.dp, vertical = 12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
         AttemptDots(used = wrong.size, total = 8)
         Spacer(Modifier.height(10.dp))
 
@@ -861,7 +875,6 @@ fun FlagGame(timeUp: Boolean, onFinish: (Boolean) -> Unit) {
             } else {
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     Text("?", fontSize = 54.sp, fontWeight = FontWeight.ExtraBold, color = BROWN.copy(alpha = 0.3f))
-                    Text("Guess a country to reveal the flag", fontSize = 11.sp, color = BROWN.copy(alpha = 0.65f))
                 }
             }
         }
@@ -994,7 +1007,7 @@ fun ColorGame(timeUp: Boolean, onFinish: (Boolean) -> Unit) {
         }
     }
 
-    Column(Modifier.fillMaxSize().padding(12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+    Column(Modifier.fillMaxSize().notebookPage().padding(horizontal = 16.dp, vertical = 12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
         Text("Round ${minOf(round + 1, 6)} / 6", fontSize = 12.sp, color = BROWN, fontWeight = FontWeight.Bold)
         Spacer(Modifier.height(6.dp))
         when {
@@ -1017,7 +1030,7 @@ fun ColorGame(timeUp: Boolean, onFinish: (Boolean) -> Unit) {
                     }
                 }
                 Spacer(Modifier.height(4.dp))
-                Text("Average: ${if (scores.isEmpty()) 0 else scores.average().roundToInt()}% · You need 75% to win", color = BROWN, fontSize = 11.sp)
+                Text("Average: ${if (scores.isEmpty()) 0 else scores.average().roundToInt()}%", color = BROWN, fontSize = 11.sp)
             }
             comparing -> {
                 Text("Round ${round + 1} comparison", color = BROWN, fontWeight = FontWeight.Bold)
@@ -1039,7 +1052,7 @@ fun ColorGame(timeUp: Boolean, onFinish: (Boolean) -> Unit) {
                 DarkButton(if (round == 5) "Finish game" else "Next round") { continueAfterComparison() }
             }
             viewing -> {
-                Text("Memorise fast · ${left}s", fontWeight = FontWeight.Bold, color = BROWN)
+                Text("${left}s", fontWeight = FontWeight.Bold, color = BROWN)
                 Spacer(Modifier.height(8.dp))
                 Box(
                     Modifier
@@ -1051,8 +1064,6 @@ fun ColorGame(timeUp: Boolean, onFinish: (Boolean) -> Unit) {
                 )
             }
             else -> {
-                Text("Dial in the target color with the picker", color = BROWN, fontWeight = FontWeight.Bold, fontSize = 12.sp)
-                Spacer(Modifier.height(8.dp))
 
                 Box(
                     Modifier
@@ -1092,7 +1103,7 @@ fun ColorGame(timeUp: Boolean, onFinish: (Boolean) -> Unit) {
                         )
                         .border(1.dp, BROWN.copy(alpha = 0.4f), RoundedCornerShape(999.dp))
                 )
-                Slider(
+                ColorSlider(
                     value = hue,
                     onValueChange = { hue = it },
                     valueRange = 0f..360f,
@@ -1106,7 +1117,7 @@ fun ColorGame(timeUp: Boolean, onFinish: (Boolean) -> Unit) {
                     color = BROWN,
                     modifier = Modifier.align(Alignment.Start)
                 )
-                Slider(
+                ColorSlider(
                     value = saturation,
                     onValueChange = { saturation = it },
                     valueRange = 0f..1f,
@@ -1120,7 +1131,7 @@ fun ColorGame(timeUp: Boolean, onFinish: (Boolean) -> Unit) {
                     color = BROWN,
                     modifier = Modifier.align(Alignment.Start)
                 )
-                Slider(
+                ColorSlider(
                     value = value,
                     onValueChange = { value = it },
                     valueRange = 0.15f..1f,
@@ -1134,26 +1145,54 @@ fun ColorGame(timeUp: Boolean, onFinish: (Boolean) -> Unit) {
     }
 }
 
+/**
+ * Slider on the SliderState API (the plain value/onValueChange overload is deprecated).
+ * The state always runs 0..1 and is mapped to [valueRange], so this does not depend on
+ * SliderState having a valueRange parameter.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun ColorSlider(
+    value: Float,
+    onValueChange: (Float) -> Unit,
+    valueRange: ClosedFloatingPointRange<Float>,
+    modifier: Modifier = Modifier
+) {
+    val span = valueRange.endInclusive - valueRange.start
+    val norm = ((value - valueRange.start) / span).coerceIn(0f, 1f)
+    val state = remember { SliderState(value = norm) }
+    LaunchedEffect(norm) { if (state.value != norm) state.value = norm }
+    Slider(
+        state = state,
+        onValueChange = { onValueChange(valueRange.start + it * span) },
+        modifier = modifier
+    )
+}
+
 // =====================================================================
 // Shared game HUD pieces
 // =====================================================================
 
+/** Lives as little hand-drawn hearts: coloured in while you have them, outline only once lost. */
 @Composable
 private fun HeartsPill(lives: Int, max: Int, modifier: Modifier = Modifier) {
-    Surface(
-        modifier = modifier,
-        shape = RoundedCornerShape(999.dp),
-        color = GAME_CARD_BG,
-        shadowElevation = 2.dp,
-        border = BorderStroke(1.dp, BROWN.copy(alpha = 0.2f))
-    ) {
-        Row(
-            Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-            horizontalArrangement = Arrangement.spacedBy(3.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            repeat(max) { i ->
-                Text("♥", fontSize = 15.sp, color = if (i < lives) ACCENT_RED else BROWN.copy(alpha = 0.2f))
+    Row(modifier, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+        repeat(max) { i ->
+            Canvas(Modifier.size(20.dp).graphicsLayer { rotationZ = if (i % 2 == 0) -7f else 6f }) {
+                val w = size.width
+                val h = size.height
+                val heart = Path().apply {
+                    moveTo(w * 0.5f, h * 0.88f)
+                    cubicTo(w * 0.12f, h * 0.66f, w * 0.02f, h * 0.42f, w * 0.1f, h * 0.26f)
+                    cubicTo(w * 0.2f, h * 0.06f, w * 0.43f, h * 0.1f, w * 0.5f, h * 0.31f)
+                    cubicTo(w * 0.58f, h * 0.09f, w * 0.83f, h * 0.07f, w * 0.91f, h * 0.28f)
+                    cubicTo(w * 0.99f, h * 0.46f, w * 0.84f, h * 0.68f, w * 0.5f, h * 0.88f)
+                }
+                if (i < lives) drawPath(heart, Color(0xFFD98C80))
+                drawPath(
+                    heart, BROWN.copy(alpha = if (i < lives) 0.85f else 0.35f),
+                    style = Stroke(1.6.dp.toPx(), cap = StrokeCap.Round)
+                )
             }
         }
     }
@@ -1279,7 +1318,7 @@ fun PongGame(timeUp: Boolean, onFinish: (Boolean) -> Unit) {
         Canvas(
             Modifier
                 .fillMaxSize()
-                .background(Brush.verticalGradient(listOf(Color(0xFFFFF6D6), Color(0xFFF3DFAF))))
+                .background(Color(0xFFFBF3DF))
                 .onSizeChanged { size = it }
                 .pointerInput(Unit) {
                     awaitPointerEventScope {
@@ -1294,13 +1333,23 @@ fun PongGame(timeUp: Boolean, onFinish: (Boolean) -> Unit) {
             val cw = this.size.width
             val ch = this.size.height
 
-            // court markings
+            // ruled notebook page: blue lines, red margin, binder holes
+            val gap = ch / 14f
+            var lineY = gap
+            while (lineY < ch) {
+                drawLine(Color(0xFF8FAFC4).copy(alpha = 0.45f), Offset(0f, lineY), Offset(cw, lineY), 2f)
+                lineY += gap
+            }
+            val margin = cw * 0.07f
+            drawLine(Color(0xFFD98C80).copy(alpha = 0.7f), Offset(margin, 0f), Offset(margin, ch), 2.5f)
+            listOf(0.22f, 0.5f, 0.78f).forEach { drawCircle(BROWN.copy(alpha = 0.18f), cw * 0.016f, Offset(margin / 2f, ch * it)) }
+
+            // court sketched on top in pencil
             drawLine(
-                BROWN.copy(alpha = 0.10f), Offset(cw / 2, 0f), Offset(cw / 2, ch), strokeWidth = 3f,
+                BROWN.copy(alpha = 0.22f), Offset(cw / 2, 0f), Offset(cw / 2, ch), strokeWidth = 3f,
                 pathEffect = PathEffect.dashPathEffect(floatArrayOf(14f, 14f))
             )
-            drawCircle(BROWN.copy(alpha = 0.07f), radius = cw * 0.2f, center = Offset(cw / 2, ch * 0.45f), style = Stroke(3f))
-            drawRect(ACCENT_RED.copy(alpha = 0.07f), Offset(0f, ch - 12f), Size(cw, 12f))
+            drawCircle(BROWN.copy(alpha = 0.18f), radius = cw * 0.2f, center = Offset(cw / 2, ch / 2), style = Stroke(3f))
 
             // trail
             val br = cw * 0.055f
@@ -1357,28 +1406,22 @@ fun PongGame(timeUp: Boolean, onFinish: (Boolean) -> Unit) {
             fontWeight = FontWeight.ExtraBold
         )
         HeartsPill(maxOf(lives, 0), 3, Modifier.align(Alignment.TopStart).padding(10.dp))
-        Text(
-            "Move mouse or drag to move paddle",
-            Modifier.align(Alignment.BottomCenter).padding(bottom = 16.dp),
-            fontSize = 10.sp,
-            color = BROWN.copy(alpha = 0.5f)
-        )
     }
 }
 
 // =====================================================================
-// 5. CAT DASH (scrolling desert scene + themed cacti)
+// 5. CAT DASH (scrolling notebook page + stationery obstacles)
 // =====================================================================
 
-private enum class CactusTheme {
-    SAGUARO,
-    PRICKLY_PEAR,
-    DESERT_BLOOM
+private enum class DeskItem {
+    PENCIL,
+    BOOKS,
+    INK_BOTTLE
 }
 
-private data class CactusObstacle(
+private data class DeskObstacle(
     var x: Float,
-    val theme: CactusTheme
+    val kind: DeskItem
 )
 
 private class DinoWorld {
@@ -1389,7 +1432,7 @@ private class DinoWorld {
     var inv = 0f
     var score = 0f
     var dist = 0f
-    val obs = mutableListOf<CactusObstacle>()
+    val obs = mutableListOf<DeskObstacle>()
 
     fun step(w: Float, h: Float, dt: Float, onHit: () -> Unit) {
         if (w <= 1f || h <= 1f) return
@@ -1407,8 +1450,8 @@ private class DinoWorld {
 
         spawn -= dt
         if (spawn <= 0f) {
-            val theme = CactusTheme.entries[Random.nextInt(CactusTheme.entries.size)]
-            obs.add(CactusObstacle(w + 24f, theme))
+            val kind = DeskItem.entries[Random.nextInt(DeskItem.entries.size)]
+            obs.add(DeskObstacle(w + 24f, kind))
             spawn = 1.25f + Random.nextFloat() * 1.0f
         }
         for (item in obs) item.x -= speed * dt
@@ -1436,148 +1479,100 @@ private class DinoWorld {
     }
 }
 
-private val CACTUS_DARK = Color(0xFF2F6B3B)
-private val CACTUS_MID = Color(0xFF3F7A36)
-private val CACTUS_LIGHT = Color(0xFF6FA85A)
-private val SPINE = Color(0xFFF1F4D2)
+private val INK = Color(0xFF3E2C2C)
 
-private fun DrawScope.drawHills(w: Float, groundY: Float, baseY: Float, amp: Float, wave: Float, offset: Float, color: Color) {
-    val path = Path()
-    path.moveTo(0f, groundY)
-    var x = 0f
-    while (x <= w + 10f) {
-        val y = baseY - amp * (0.5f + 0.5f * sin(((x + offset) / wave) * 2f * PI.toFloat()))
-        path.lineTo(x, y)
-        x += 10f
+private fun DrawScope.drawNotebookScene(w: Float, h: Float, groundY: Float, dist: Float) {
+    drawRect(Color(0xFFFBF3DF), Offset.Zero, Size(w, h))
+
+    // ruled lines, with one sitting exactly on the ground
+    val gap = h / 14f
+    var y = groundY % gap
+    while (y < h) {
+        drawLine(Color(0xFF8FAFC4).copy(alpha = 0.45f), Offset(0f, y), Offset(w, y), 2f)
+        y += gap
     }
-    path.lineTo(w, groundY)
-    path.close()
-    drawPath(path, color)
-}
 
-private fun DrawScope.drawCloud(cx: Float, cy: Float, s: Float) {
-    val c = Color.White.copy(alpha = 0.85f)
-    drawRoundRect(c, Offset(cx - s, cy - s * 0.22f), Size(s * 2f, s * 0.5f), CornerRadius(s * 0.25f, s * 0.25f))
-    drawCircle(c, s * 0.42f, Offset(cx - s * 0.35f, cy - s * 0.25f))
-    drawCircle(c, s * 0.55f, Offset(cx + s * 0.15f, cy - s * 0.35f))
-}
-
-private fun DrawScope.drawDesertScene(w: Float, h: Float, groundY: Float, dist: Float) {
-    // sky
-    drawRect(
-        Brush.verticalGradient(listOf(Color(0xFFFCDDB8), Color(0xFFFFF4DC)), startY = 0f, endY = groundY),
-        Offset.Zero, Size(w, groundY)
-    )
-    // sun with soft glow
-    val sunC = Offset(w * 0.8f, h * 0.18f)
-    drawCircle(Color(0xFFFFC857).copy(alpha = 0.18f), h * 0.13f, sunC)
-    drawCircle(Color(0xFFFFC857).copy(alpha = 0.30f), h * 0.095f, sunC)
-    drawCircle(Color(0xFFFFC857), h * 0.065f, sunC)
-
-    // clouds drift slowly
-    val span = w + 240f
-    fun cloudX(base: Float, factor: Float) = (((base - dist * factor) % span) + span) % span - 120f
-    drawCloud(cloudX(w * 0.25f, 0.04f), h * 0.16f, h * 0.07f)
-    drawCloud(cloudX(w * 0.65f, 0.06f), h * 0.30f, h * 0.05f)
-    drawCloud(cloudX(w * 0.95f, 0.03f), h * 0.10f, h * 0.045f)
-
-    // parallax dunes
-    drawHills(w, groundY, groundY - h * 0.10f, h * 0.07f, w * 0.9f, dist * 0.10f, Color(0xFFEBCFA4))
-    drawHills(w, groundY, groundY - h * 0.02f, h * 0.06f, w * 0.6f, dist * 0.22f, Color(0xFFDDB985))
-
-    // ground
-    drawRect(
-        Brush.verticalGradient(listOf(Color(0xFFD2A972), Color(0xFFB98A55)), startY = groundY, endY = h),
-        Offset(0f, groundY), Size(w, h - groundY)
-    )
-    drawLine(BROWN.copy(alpha = 0.55f), Offset(0f, groundY), Offset(w, groundY), 3f)
-
-    // pebbles (index by world position so they don't jump while scrolling)
-    val spacing = 56f
-    val first = floor(dist / spacing).toInt()
-    for (i in 0..(w / spacing).toInt() + 1) {
-        val k = first + i
-        val x = k * spacing - dist
-        val v = ((k * 37) % 5 + 5) % 5
-        drawOval(
-            BROWN.copy(alpha = 0.20f),
-            Offset(x, groundY + 12f + v * 7f),
-            Size(8f + v * 3f, 3f + v)
-        )
-    }
-    // grass tufts
-    val sp2 = 130f
-    val first2 = floor(dist / sp2).toInt()
-    for (i in 0..(w / sp2).toInt() + 1) {
-        val k = first2 + i
-        val x = k * sp2 - dist + ((k * 53) % 40 + 40) % 40
-        val g = Color(0xFF7C9A4A)
-        drawLine(g, Offset(x, groundY), Offset(x - 5f, groundY - 10f), 3f, StrokeCap.Round)
-        drawLine(g, Offset(x + 3f, groundY), Offset(x + 3f, groundY - 13f), 3f, StrokeCap.Round)
-        drawLine(g, Offset(x + 6f, groundY), Offset(x + 11f, groundY - 9f), 3f, StrokeCap.Round)
-    }
-}
-
-private fun DrawScope.drawThemedCactus(item: CactusObstacle, groundY: Float, cw: Float, ch: Float) {
-    // soft ground shadow
-    drawOval(BROWN.copy(alpha = 0.18f), Offset(item.x - cw * 0.35f, groundY - 4f), Size(cw * 1.7f, 10f))
-
-    when (item.theme) {
-        CactusTheme.SAGUARO -> {
-            val arm = cw * 0.42f
-            // left arm: elbow + upright
-            drawRoundRect(CACTUS_MID, Offset(item.x - cw * 0.55f, groundY - ch * 0.48f), Size(cw * 0.7f, arm), CornerRadius(arm / 2, arm / 2))
-            drawRoundRect(CACTUS_MID, Offset(item.x - cw * 0.55f, groundY - ch * 0.72f), Size(arm, ch * 0.30f), CornerRadius(arm / 2, arm / 2))
-            // right arm (higher)
-            drawRoundRect(CACTUS_MID, Offset(item.x + cw * 0.85f, groundY - ch * 0.62f), Size(cw * 0.7f, arm), CornerRadius(arm / 2, arm / 2))
-            drawRoundRect(CACTUS_MID, Offset(item.x + cw * 1.13f, groundY - ch * 0.88f), Size(arm, ch * 0.34f), CornerRadius(arm / 2, arm / 2))
-            // trunk
-            drawRoundRect(CACTUS_MID, Offset(item.x, groundY - ch), Size(cw, ch), CornerRadius(cw / 2, cw / 2))
-            // shading + ribs
-            drawRoundRect(CACTUS_LIGHT.copy(alpha = 0.75f), Offset(item.x + cw * 0.14f, groundY - ch * 0.94f), Size(cw * 0.18f, ch * 0.86f), CornerRadius(cw * 0.09f, cw * 0.09f))
-            drawLine(CACTUS_DARK.copy(alpha = 0.6f), Offset(item.x + cw * 0.5f, groundY - ch * 0.92f), Offset(item.x + cw * 0.5f, groundY - 2f), 2f)
-            drawLine(CACTUS_DARK.copy(alpha = 0.6f), Offset(item.x + cw * 0.78f, groundY - ch * 0.88f), Offset(item.x + cw * 0.78f, groundY - 2f), 2f)
-            for (j in 1..4) {
-                val sy = groundY - ch * (0.2f * j)
-                drawLine(SPINE, Offset(item.x + cw * 0.3f, sy), Offset(item.x + cw * 0.3f - 3f, sy - 3f), 1.6f, StrokeCap.Round)
-                drawLine(SPINE, Offset(item.x + cw * 0.68f, sy - 6f), Offset(item.x + cw * 0.68f + 3f, sy - 9f), 1.6f, StrokeCap.Round)
+    // little doodles in the sky scroll slowly past
+    val spacing = w * 0.45f
+    val moved = dist * 0.15f
+    val first = floor(moved / spacing).toInt()
+    for (n in -1..(w / spacing).toInt() + 1) {
+        val k = first + n
+        val x = k * spacing - moved
+        val cy = h * (0.18f + 0.09f * k.mod(3))
+        val r = h * 0.025f
+        if (k.mod(2) == 0) {
+            // star
+            for (a in 0 until 3) {
+                val t = a * PI.toFloat() / 3f
+                drawLine(
+                    INK.copy(alpha = 0.3f),
+                    Offset(x - cos(t) * r, cy - sin(t) * r), Offset(x + cos(t) * r, cy + sin(t) * r),
+                    2.5f, StrokeCap.Round
+                )
             }
+        } else {
+            // heart
+            val heart = Path().apply {
+                moveTo(x, cy + r)
+                cubicTo(x - r * 2.2f, cy - r * 0.4f, x - r * 0.8f, cy - r * 1.8f, x, cy - r * 0.6f)
+                cubicTo(x + r * 0.8f, cy - r * 1.8f, x + r * 2.2f, cy - r * 0.4f, x, cy + r)
+            }
+            drawPath(heart, Color(0xFFD98C80).copy(alpha = 0.7f), style = Stroke(2.5f))
         }
-        CactusTheme.PRICKLY_PEAR -> {
-            val padH = ch * 0.48f
-            fun pad(x: Float, y: Float, w: Float, h: Float) {
-                drawOval(CACTUS_MID, Offset(x, y), Size(w, h))
-                drawOval(CACTUS_DARK, Offset(x, y), Size(w, h), style = Stroke(2.5f))
-                drawOval(CACTUS_LIGHT.copy(alpha = 0.55f), Offset(x + w * 0.18f, y + h * 0.15f), Size(w * 0.28f, h * 0.35f))
-                for (d in 0 until 5) {
-                    drawCircle(SPINE, 1.6f, Offset(x + w * (0.25f + 0.13f * d), y + h * (0.35f + 0.1f * (d % 3))))
-                }
+    }
+
+    // margin line and binder holes
+    val margin = w * 0.07f
+    drawLine(Color(0xFFD98C80).copy(alpha = 0.7f), Offset(margin, 0f), Offset(margin, h), 2.5f)
+    listOf(0.22f, 0.5f, 0.9f).forEach { drawCircle(INK.copy(alpha = 0.18f), w * 0.016f, Offset(margin / 2f, h * it)) }
+
+    // hand-drawn ink ground with moving pencil ticks
+    drawLine(INK, Offset(0f, groundY), Offset(w, groundY), 3.5f, StrokeCap.Round)
+    val tick = 46f
+    var x = -(dist % tick)
+    while (x < w) {
+        drawLine(INK.copy(alpha = 0.3f), Offset(x + 12f, groundY + 6f), Offset(x, groundY + 18f), 2f, StrokeCap.Round)
+        x += tick
+    }
+}
+
+/** Stationery obstacles: a pencil, a stack of books or an ink bottle. */
+private fun DrawScope.drawStationery(item: DeskObstacle, groundY: Float, cw: Float, ch: Float) {
+    val x = item.x
+    fun box(left: Float, top: Float, bw: Float, bh: Float, fill: Color, round: Float = 4f) {
+        drawRoundRect(fill, Offset(left, top), Size(bw, bh), CornerRadius(round, round))
+        drawRoundRect(INK, Offset(left, top), Size(bw, bh), CornerRadius(round, round), style = Stroke(2.5f))
+    }
+
+    when (item.kind) {
+        DeskItem.PENCIL -> {
+            val left = x + cw * 0.15f
+            val bw = cw * 0.7f
+            val tip = Path().apply {
+                moveTo(left, groundY - ch * 0.78f)
+                lineTo(left + bw / 2f, groundY - ch)
+                lineTo(left + bw, groundY - ch * 0.78f)
+                close()
             }
-            pad(item.x - cw * 0.05f, groundY - padH, cw * 1.25f, padH)
-            pad(item.x - cw * 0.3f, groundY - ch * 0.9f, cw * 0.95f, padH * 0.85f)
-            pad(item.x + cw * 0.45f, groundY - ch * 0.84f, cw * 0.9f, padH * 0.82f)
-            val fruit = Color(0xFFD9487A)
-            drawCircle(fruit, cw * 0.11f, Offset(item.x - cw * 0.12f, groundY - ch * 0.88f))
-            drawCircle(fruit, cw * 0.11f, Offset(item.x + cw * 1.1f, groundY - ch * 0.82f))
-            drawCircle(fruit, cw * 0.1f, Offset(item.x + cw * 0.55f, groundY - ch * 0.5f))
+            drawPath(tip, Color(0xFFE9C9A0))
+            drawPath(tip, INK, style = Stroke(2.5f))
+            drawCircle(INK, cw * 0.08f, Offset(left + bw / 2f, groundY - ch * 0.96f))
+            box(left, groundY - ch * 0.78f, bw, ch * 0.62f, Color(0xFFF2D77F), 1f)
+            drawLine(INK.copy(alpha = 0.4f), Offset(left + bw / 2f, groundY - ch * 0.76f), Offset(left + bw / 2f, groundY - ch * 0.18f), 2f)
+            box(left, groundY - ch * 0.16f, bw, ch * 0.16f, Color(0xFFE7A9A0))
         }
-        CactusTheme.DESERT_BLOOM -> {
-            val arm = cw * 0.4f
-            drawRoundRect(CACTUS_DARK, Offset(item.x - cw * 0.5f, groundY - ch * 0.52f), Size(cw * 0.65f, arm), CornerRadius(arm / 2, arm / 2))
-            drawRoundRect(CACTUS_DARK, Offset(item.x - cw * 0.5f, groundY - ch * 0.72f), Size(arm, ch * 0.28f), CornerRadius(arm / 2, arm / 2))
-            drawRoundRect(CACTUS_DARK, Offset(item.x + cw * 0.85f, groundY - ch * 0.62f), Size(cw * 0.65f, arm), CornerRadius(arm / 2, arm / 2))
-            drawRoundRect(CACTUS_DARK, Offset(item.x + cw * 1.1f, groundY - ch * 0.84f), Size(arm, ch * 0.3f), CornerRadius(arm / 2, arm / 2))
-            drawRoundRect(CACTUS_DARK, Offset(item.x, groundY - ch * 0.9f), Size(cw, ch * 0.9f), CornerRadius(cw / 2, cw / 2))
-            drawRoundRect(CACTUS_LIGHT.copy(alpha = 0.6f), Offset(item.x + cw * 0.14f, groundY - ch * 0.84f), Size(cw * 0.18f, ch * 0.74f), CornerRadius(cw * 0.09f, cw * 0.09f))
-            // flower
-            val fc = Offset(item.x + cw * 0.5f, groundY - ch * 0.98f)
-            val petal = Color(0xFFE5536B)
-            for (n in 0 until 6) {
-                val a = (n * 60f) * (PI.toFloat() / 180f)
-                drawCircle(petal, cw * 0.2f, Offset(fc.x + cos(a) * cw * 0.27f, fc.y + sin(a) * cw * 0.27f))
-            }
-            drawCircle(Color(0xFFFFD166), cw * 0.17f, fc)
-            drawCircle(Color(0xFFE5A23B), cw * 0.07f, fc)
+        DeskItem.BOOKS -> {
+            val bh = ch * 0.26f
+            box(x - cw * 0.15f, groundY - bh, cw * 1.35f, bh, Color(0xFF9E3D35))
+            box(x, groundY - bh * 2f, cw * 1.15f, bh, Color(0xFFB4CB94))
+            box(x - cw * 0.08f, groundY - bh * 3f, cw * 1.2f, bh, Color(0xFFA6C8D8))
+        }
+        DeskItem.INK_BOTTLE -> {
+            box(x - cw * 0.1f, groundY - ch * 0.62f, cw * 1.2f, ch * 0.62f, Color(0xFF4F5D7E), cw * 0.3f)
+            box(x + cw * 0.2f, groundY - ch * 0.76f, cw * 0.6f, ch * 0.16f, Color(0xFF4F5D7E))
+            box(x + cw * 0.12f, groundY - ch * 0.88f, cw * 0.76f, ch * 0.13f, INK)
+            box(x + cw * 0.08f, groundY - ch * 0.44f, cw * 0.84f, ch * 0.22f, Color(0xFFFBF3DF))
         }
     }
 }
@@ -1608,7 +1603,7 @@ fun DinoGame(timeUp: Boolean, onFinish: (Boolean) -> Unit) {
 
     LaunchedEffect(Unit) {
         delay(50)
-        runCatching { focus.requestFocus() }
+        try { focus.requestFocus() } catch (_: Exception) {}
         var last = 0L
         while (!over) {
             val now = withFrameNanos { it }
@@ -1657,7 +1652,7 @@ fun DinoGame(timeUp: Boolean, onFinish: (Boolean) -> Unit) {
             }
             .pointerInput(Unit) {
                 detectTapGestures(onPress = {
-                    runCatching { focus.requestFocus() }
+                    try { focus.requestFocus() } catch (_: Exception) {}
                     jump()
                 })
             }
@@ -1671,7 +1666,7 @@ fun DinoGame(timeUp: Boolean, onFinish: (Boolean) -> Unit) {
             val cw0 = this.size.width
             val ch0 = this.size.height
             val gY = ch0 * 0.8f
-            drawDesertScene(cw0, ch0, gY, world.dist)
+            drawNotebookScene(cw0, ch0, gY, world.dist)
 
             // cat shadow shrinks as the cat leaves the ground
             val cX = cw0 * 0.16f
@@ -1685,7 +1680,7 @@ fun DinoGame(timeUp: Boolean, onFinish: (Boolean) -> Unit) {
             val cw = (ch0 * 0.075f).coerceAtLeast(18f)
             val ch = (ch0 * 0.17f).coerceAtLeast(36f)
             for (item in world.obs) {
-                drawThemedCactus(item, gY, cw, ch)
+                drawStationery(item, gY, cw, ch)
             }
 
             // brief red wash when the cat is hit
@@ -1713,12 +1708,5 @@ fun DinoGame(timeUp: Boolean, onFinish: (Boolean) -> Unit) {
 
         HeartsPill(maxOf(lives, 0), 3, Modifier.align(Alignment.TopStart).padding(10.dp))
         ScorePill("${world.score.roundToInt()} meters", Modifier.align(Alignment.TopEnd).padding(10.dp))
-        Text(
-            "Tap or press Space / Up to jump",
-            Modifier.align(Alignment.BottomCenter).padding(bottom = 6.dp),
-            fontSize = 10.sp,
-            color = Color.White.copy(alpha = 0.85f),
-            fontWeight = FontWeight.SemiBold
-        )
     }
 }

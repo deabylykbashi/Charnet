@@ -14,6 +14,14 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -39,6 +47,9 @@ import androidx.compose.ui.window.Window
 import androidx.compose.ui.window.application
 import androidx.compose.ui.window.rememberWindowState
 import java.io.File
+import java.time.LocalDate
+import java.time.format.DateTimeFormatter
+import java.util.Locale
 import kotlin.math.roundToInt
 
 // ---------------------------------------------------------------- Palette
@@ -50,8 +61,10 @@ val CREAM = Color(0xFFFDF6E9)
 val ROSE = Color(0xFFE9B7A8)
 val ROSE_SOFT = Color(0xFFF7E1D8)
 
-private val BG_TOP = Color(0xFFEBD7B8)
-private val BG_BOTTOM = Color(0xFFD0AC80)
+// Bullet-journal page: warm oat paper, brown dot grid, slightly darker edges.
+private val JOURNAL_PAPER = Color(0xFFF0E6D0)
+private val JOURNAL_EDGE = Color(0xFFC9AE82)
+private val JOURNAL_DOT = Color(0xFF5A4030)
 
 enum class Screen { Room, Notebook, Focus, Break, Shop, Stats }
 
@@ -65,7 +78,8 @@ fun main() = application {
         state = rememberWindowState(width = 480.dp, height = 840.dp)
     ) {
         MaterialTheme(
-            colorScheme = lightColorScheme(primary = BROWN, onPrimary = TAN, secondary = BROWN)
+            colorScheme = lightColorScheme(primary = BROWN, onPrimary = TAN, secondary = BROWN),
+            typography = appTypography()
         ) {
             App(state)
         }
@@ -78,10 +92,9 @@ fun App(state: AppState) {
     var session by remember { mutableStateOf(listOf<Int>()) }
     var locked by remember { mutableStateOf(0) }
 
-    val cozyBackdrop = Brush.verticalGradient(listOf(BG_TOP, TAN, BG_BOTTOM))
-
     CompositionLocalProvider(LocalEquipped provides state.equipped.toList()) {
-        Box(Modifier.fillMaxSize().background(cozyBackdrop)) {
+        Box(Modifier.fillMaxSize()) {
+            JournalBackdrop(Modifier.fillMaxSize())
             when (screen) {
                 Screen.Room -> RoomScreen(state) { screen = it }
                 Screen.Notebook -> NotebookScreen(
@@ -102,10 +115,44 @@ fun App(state: AppState) {
                     onContinue = { idx -> session = idx; screen = Screen.Focus }
                 )
                 Screen.Shop -> ShopScreen(state) { screen = Screen.Room }
-                Screen.Stats -> StatsScreen(state) { screen = Screen.Room }
+                Screen.Stats -> StatsScreen(state) { screen = Screen.Notebook }
             }
         }
     }
+}
+
+// ---------------------------------------------------------------- Backdrop
+
+/** Dot-grid page like a bullet journal: oat-coloured paper, soft vignette, evenly spaced dots. */
+@Composable
+fun JournalBackdrop(modifier: Modifier = Modifier) {
+    Box(
+        modifier
+            .background(JOURNAL_PAPER)
+            .drawWithCache {
+                val step = 22.dp.toPx()
+                val radius = 1.2.dp.toPx()
+                val margin = step * 0.75f
+                val vignette = Brush.radialGradient(
+                    colors = listOf(Color.Transparent, JOURNAL_EDGE.copy(alpha = 0.22f)),
+                    center = Offset(size.width / 2f, size.height / 2f),
+                    radius = size.maxDimension * 0.78f
+                )
+                val dot = JOURNAL_DOT.copy(alpha = 0.22f)
+                onDrawBehind {
+                    drawRect(vignette)
+                    var y = margin
+                    while (y < size.height) {
+                        var x = margin
+                        while (x < size.width) {
+                            drawCircle(dot, radius, Offset(x, y))
+                            x += step
+                        }
+                        y += step
+                    }
+                }
+            }
+    )
 }
 
 // ---------------------------------------------------------------- UI helpers
@@ -120,9 +167,9 @@ fun DarkButton(text: String, enabled: Boolean = true, modifier: Modifier = Modif
         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
         colors = ButtonDefaults.buttonColors(
             containerColor = BROWN, contentColor = TAN,
-            disabledContainerColor = BROWN.copy(alpha = 0.35f), disabledContentColor = TAN
+            disabledContainerColor = DISABLED_BG, disabledContentColor = DISABLED_FG
         )
-    ) { Text(text, fontWeight = FontWeight.Bold, maxLines = 1) }
+    ) { Text(text, fontFamily = TitleFont, fontWeight = FontWeight.Black, maxLines = 1) }
 }
 
 @Composable
@@ -136,9 +183,9 @@ fun SoftButton(text: String, enabled: Boolean = true, modifier: Modifier = Modif
         border = BorderStroke(1.dp, BROWN.copy(alpha = 0.35f)),
         colors = ButtonDefaults.buttonColors(
             containerColor = CREAM, contentColor = BROWN,
-            disabledContainerColor = CREAM.copy(alpha = 0.5f), disabledContentColor = BROWN.copy(alpha = 0.4f)
+            disabledContainerColor = DISABLED_BG, disabledContentColor = DISABLED_FG
         )
-    ) { Text(text, fontWeight = FontWeight.Bold, maxLines = 1) }
+    ) { Text(text, fontFamily = TitleFont, fontWeight = FontWeight.Black, maxLines = 1) }
 }
 
 @Composable
@@ -150,15 +197,35 @@ fun MiniButton(text: String, bg: Color = BROWN, fg: Color = TAN, modifier: Modif
             .clickable(onClick = onClick)
             .padding(horizontal = 9.dp, vertical = 6.dp),
         contentAlignment = Alignment.Center
-    ) { Text(text, color = fg, fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1) }
+    ) { Text(text, color = fg, fontSize = 11.sp, fontFamily = TitleFont, fontWeight = FontWeight.Black, maxLines = 1) }
+}
+
+/** Flat, solid colors for disabled controls (no transparency, so no muddy shadows). */
+val DISABLED_BG = Color(0xFFE6D5B8)
+val DISABLED_FG = Color(0xFF3E2C2C).copy(alpha = 0.4f)
+
+@Composable
+fun RoundIconButton(icon: IconKind, bg: Color = BROWN, tint: Color = TAN, enabled: Boolean = true, onClick: () -> Unit) {
+    Box(
+        Modifier.size(38.dp)
+            .then(if (enabled) Modifier.shadow(3.dp, CircleShape) else Modifier)
+            .clip(CircleShape)
+            .background(if (enabled) bg else DISABLED_BG)
+            .then(if (enabled) Modifier.clickable(onClick = onClick) else Modifier),
+        contentAlignment = Alignment.Center
+    ) { Glyph(icon, if (enabled) tint else DISABLED_FG, 20.dp) }
 }
 
 @Composable
-fun RoundIconButton(text: String, onClick: () -> Unit) {
+fun MiniIconButton(icon: IconKind, bg: Color = BROWN, tint: Color = TAN, modifier: Modifier = Modifier, onClick: () -> Unit) {
     Box(
-        Modifier.size(38.dp).shadow(3.dp, CircleShape).clip(CircleShape).background(BROWN).clickable(onClick = onClick),
+        modifier
+            .clip(RoundedCornerShape(10.dp))
+            .background(bg)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 9.dp, vertical = 6.dp),
         contentAlignment = Alignment.Center
-    ) { Text(text, color = TAN, fontSize = 20.sp, fontWeight = FontWeight.ExtraBold) }
+    ) { Glyph(icon, tint, 14.dp) }
 }
 
 @Composable
@@ -185,25 +252,20 @@ fun PointsPill(points: Int) {
         border = BorderStroke(1.dp, BROWN.copy(alpha = 0.2f))
     ) {
         Row(Modifier.padding(horizontal = 14.dp, vertical = 7.dp), verticalAlignment = Alignment.CenterVertically) {
-            Box(
-                Modifier.size(16.dp).clip(CircleShape)
-                    .background(Brush.linearGradient(listOf(Color(0xFFFFE08A), Color(0xFFE0A93B))))
-                    .border(1.5.dp, Color(0xFFB07A1E), CircleShape),
-                contentAlignment = Alignment.Center
-            ) { Box(Modifier.size(6.dp).clip(CircleShape).background(Color(0xFFFFF3C4).copy(alpha = 0.9f))) }
-            Spacer(Modifier.width(8.dp))
-            Text("$points pts", fontWeight = FontWeight.ExtraBold, color = BROWN, fontSize = 14.sp)
+            Glyph(IconKind.Paw, PAW_YELLOW, 18.dp)
+            Spacer(Modifier.width(6.dp))
+            Text("$points", fontWeight = FontWeight.ExtraBold, color = BROWN, fontSize = 14.sp)
         }
     }
 }
 
 @Composable
-fun ScreenHeader(title: String, onBack: (() -> Unit)? = null, trailing: @Composable RowScope.() -> Unit = {}) {
+fun ScreenHeader(title: String, onBack: (() -> Unit)? = null, backIcon: IconKind = IconKind.Home, trailing: @Composable RowScope.() -> Unit = {}) {
     Box(Modifier.fillMaxWidth().height(44.dp)) {
-        if (onBack != null) Box(Modifier.align(Alignment.CenterStart)) { RoundIconButton("‹", onBack) }
+        if (onBack != null) Box(Modifier.align(Alignment.CenterStart)) { RoundIconButton(backIcon, onClick = onBack) }
         Text(
             title, Modifier.align(Alignment.Center),
-            fontSize = 22.sp, fontWeight = FontWeight.ExtraBold, color = BROWN
+            fontSize = 22.sp, fontFamily = TitleFont, fontWeight = FontWeight.Black, color = BROWN
         )
         Row(Modifier.align(Alignment.CenterEnd), verticalAlignment = Alignment.CenterVertically, content = trailing)
     }
@@ -213,7 +275,7 @@ fun fmt(s: Int) = "%02d : %02d".format(s / 60, s % 60)
 
 // ---------------------------------------------------------------- Asset loading
 
-class LoadedAsset(val bitmap: ImageBitmap) {
+class LoadedAsset(val bitmap: ImageBitmap, private val trimSpecks: Boolean = false) {
     val bounds: IntRect by lazy { opaqueBounds(bitmap) }
     val aspect: Float get() = bounds.width.toFloat() / bounds.height.coerceAtLeast(1)
 
@@ -222,6 +284,7 @@ class LoadedAsset(val bitmap: ImageBitmap) {
         val h = bmp.height
         val px = IntArray(w * h)
         bmp.readPixels(px, 0, 0, w, h, 0, w)
+        if (trimSpecks) removeSpecks(px, w, h)
         var minX = w
         var minY = h
         var maxX = -1
@@ -238,6 +301,36 @@ class LoadedAsset(val bitmap: ImageBitmap) {
             }
         }
         return if (maxX < 0) IntRect(0, 0, w, h) else IntRect(minX, minY, maxX + 1, maxY + 1)
+    }
+
+    /** Blanks small stray blobs (under 10% of the biggest shape) so they don't count towards the bounds. */
+    private fun removeSpecks(px: IntArray, w: Int, h: Int) {
+        val seen = BooleanArray(px.size)
+        val blobs = mutableListOf<IntArray>()
+        val queue = IntArray(px.size)
+        for (start in px.indices) {
+            if (seen[start] || (px[start] ushr 24) <= 12) continue
+            seen[start] = true
+            queue[0] = start
+            var head = 0
+            var tail = 1
+            while (head < tail) {
+                val p = queue[head++]
+                for (dy in -1..1) for (dx in -1..1) {
+                    val x = p % w + dx
+                    val y = p / w + dy
+                    if (x < 0 || y < 0 || x >= w || y >= h) continue
+                    val n = y * w + x
+                    if (!seen[n] && (px[n] ushr 24) > 12) {
+                        seen[n] = true
+                        queue[tail++] = n
+                    }
+                }
+            }
+            blobs.add(queue.copyOf(tail))
+        }
+        val biggest = blobs.maxOfOrNull { it.size } ?: return
+        blobs.filter { it.size * 10 < biggest }.forEach { blob -> blob.forEach { px[it] = 0 } }
     }
 
     fun palette(max: Int = 3): List<Pair<Color, Float>> {
@@ -374,7 +467,7 @@ object Assets {
                 surface.makeImageSnapshot()
             }.getOrDefault(src)
 
-            LoadedAsset(img.toComposeImageBitmap())
+            LoadedAsset(img.toComposeImageBitmap(), trimSpecks = name == "shop/books3.png")
         }.getOrNull()
     }
 }
@@ -524,6 +617,17 @@ fun RoomScreen(state: AppState, go: (Screen) -> Unit) {
     var newRoomName by remember { mutableStateOf("") }
     var wardrobeTab by remember { mutableStateOf(0) } // 0 = Outfits, 1 = Stowed Decor
 
+    // The 7-day reward: the note appears first, then the reward shows up in the room.
+    LaunchedEffect(state.giftNotice) {
+        if (state.giftNotice) {
+            kotlinx.coroutines.delay(1200)
+            if (state.freeCopies(GIFT.id) > 0) {
+                state.placeInActiveRoom(GIFT.id)
+                state.save()
+            }
+        }
+    }
+
     val placed = state.placedDecor()
     val decorGroups = state.ownedCounts.filterValues { it > 0 }
         .mapNotNull { (id, n) -> itemById(id)?.takeIf { it.isDecor }?.let { it to n } }
@@ -533,12 +637,12 @@ fun RoomScreen(state: AppState, go: (Screen) -> Unit) {
     if (showNewRoomDialog) {
         AlertDialog(
             onDismissRequest = { showNewRoomDialog = false },
-            title = { Text("Create a New Room", fontWeight = FontWeight.Bold, color = BROWN) },
+            title = { Text("New room", fontFamily = TitleFont, fontWeight = FontWeight.Black, color = BROWN) },
             text = {
                 OutlinedTextField(
                     value = newRoomName,
                     onValueChange = { newRoomName = it },
-                    placeholder = { Text("e.g. Sunroom, Study, Attic...") },
+                    placeholder = { Text("Room name") },
                     singleLine = true,
                     shape = RoundedCornerShape(12.dp)
                 )
@@ -569,12 +673,17 @@ fun RoomScreen(state: AppState, go: (Screen) -> Unit) {
                 .then(if (isWideWindow) Modifier.widthIn(max = 580.dp) else Modifier.fillMaxWidth()),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                PointsPill(state.points)
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    SoftButton("Reset") { selectedId = null; state.resetRoom() }
-                    DarkButton("Shop") { go(Screen.Shop) }
-                }
+            Row(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.Bottom
+            ) {
+                CharnetTitle()
+                Text(
+                    LocalDate.now().format(DateTimeFormatter.ofPattern("EEEE, d MMMM", Locale.ENGLISH)),
+                    Modifier.padding(bottom = 10.dp),
+                    fontSize = 13.sp, color = BROWN.copy(alpha = 0.65f)
+                )
             }
 
             // Room selector strip (+ New Room & Delete Room)
@@ -585,7 +694,7 @@ fun RoomScreen(state: AppState, go: (Screen) -> Unit) {
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 LazyRow(
-                    Modifier.weight(1f),
+                    Modifier.weight(1f, fill = false),
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
@@ -594,8 +703,8 @@ fun RoomScreen(state: AppState, go: (Screen) -> Unit) {
                         Row(
                             Modifier
                                 .clip(RoundedCornerShape(999.dp))
-                                .background(if (active) BROWN else CREAM)
-                                .border(1.dp, BROWN.copy(alpha = 0.25f), RoundedCornerShape(999.dp))
+                                .background(if (active) CREAM else Color.Transparent)
+                                .border(1.dp, BROWN.copy(alpha = if (active) 0.3f else 0.12f), RoundedCornerShape(999.dp))
                                 .clickable {
                                     selectedId = null
                                     state.switchRoom(idx)
@@ -606,18 +715,16 @@ fun RoomScreen(state: AppState, go: (Screen) -> Unit) {
                         ) {
                             Text(
                                 room.name,
-                                color = if (active) TAN else BROWN,
+                                color = BROWN.copy(alpha = if (active) 1f else 0.55f),
                                 fontSize = 12.sp,
-                                fontWeight = FontWeight.Bold,
+                                fontFamily = TitleFont,
+                                fontWeight = FontWeight.Black,
                                 maxLines = 1
                             )
                             if (active && state.rooms.size > 1) {
-                                Text(
-                                    "✕",
-                                    color = ROSE,
-                                    fontSize = 11.sp,
-                                    fontWeight = FontWeight.ExtraBold,
-                                    modifier = Modifier.clickable {
+                                Glyph(
+                                    IconKind.Close, BROWN.copy(alpha = 0.45f), 12.dp,
+                                    Modifier.clickable {
                                         selectedId = null
                                         state.deleteRoom(idx)
                                     }
@@ -626,122 +733,135 @@ fun RoomScreen(state: AppState, go: (Screen) -> Unit) {
                         }
                     }
                 }
-                MiniButton("+ Room") {
+                MiniIconButton(IconKind.Plus, bg = Color.Transparent, tint = BROWN.copy(alpha = 0.6f)) {
                     newRoomName = "Room ${state.rooms.size + 1}"
                     showNewRoomDialog = true
                 }
             }
 
             if (state.giftNotice) {
-                Panel(Modifier.fillMaxWidth().padding(top = 6.dp).clickable { state.giftNotice = false }, color = ROSE_SOFT) {
-                    Text(
-                        "7-day streak! A doodle was added to your room. (tap to dismiss)",
-                        Modifier.padding(8.dp), color = BROWN, fontSize = 12.sp
-                    )
+                // Pink sticky note with tape. Tap it to dismiss.
+                val paw = Color(0xFFE08F85)
+                Box(
+                    Modifier.fillMaxWidth().padding(top = 16.dp, bottom = 4.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Box(
+                        Modifier
+                            .widthIn(max = 300.dp)
+                            .graphicsLayer { rotationZ = -2f }
+                            .clickable { state.giftNotice = false }
+                    ) {
+                        Box(Modifier.matchParentSize().offset(3.dp, 4.dp).background(BROWN.copy(alpha = 0.16f)))
+                        Row(
+                            Modifier.fillMaxWidth()
+                                .background(Color(0xFFF8D3CB))
+                                .padding(horizontal = 16.dp, vertical = 16.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Glyph(IconKind.Paw, paw, 18.dp)
+                            Text(
+                                "Here is your seven day reward",
+                                Modifier.weight(1f).padding(horizontal = 10.dp),
+                                fontFamily = TitleFont, fontWeight = FontWeight.Black,
+                                fontSize = 15.sp, color = BROWN, textAlign = TextAlign.Center
+                            )
+                            Glyph(IconKind.Paw, paw, 18.dp)
+                        }
+                        Tape(Color(0xFFB4CB94), 3f, Modifier.align(Alignment.TopCenter).offset(y = (-9).dp), width = 48)
+                    }
                 }
             }
             Spacer(Modifier.height(8.dp))
 
-            val roomShape = RoundedCornerShape(28.dp)
-            BoxWithConstraints(
+            val roomShape = RoundedCornerShape(8.dp)
+            Box(
                 Modifier
                     .weight(1f)
                     .then(if (isWideWindow) Modifier.aspectRatio(0.85f) else Modifier.fillMaxWidth())
-                    .shadow(8.dp, roomShape)
-                    .clip(roomShape)
-                    .background(Color(0xFFF3E5CC))
-                    .border(3.dp, BROWN, roomShape)
             ) {
-                val w = maxWidth
-                val h = maxHeight
-                val roomPxW = with(density) { w.toPx() }.coerceAtLeast(1f)
-                val roomPxH = with(density) { h.toPx() }.coerceAtLeast(1f)
+                Box(Modifier.matchParentSize().offset(4.dp, 4.dp).background(BROWN.copy(alpha = 0.14f), roomShape))
+                BoxWithConstraints(
+                    Modifier
+                        .fillMaxSize()
+                        .clip(roomShape)
+                        .background(Color(0xFFF3E5CC))
+                        .border(1.5.dp, BROWN.copy(alpha = 0.6f), roomShape)
+                ) {
+                    val w = maxWidth
+                    val h = maxHeight
+                    val roomPxW = with(density) { w.toPx() }.coerceAtLeast(1f)
+                    val roomPxH = with(density) { h.toPx() }.coerceAtLeast(1f)
 
-                AssetImage(
-                    fileName = state.selectedBackground,
-                    modifier = Modifier.fillMaxSize().pointerInput(Unit) { detectTapGestures { selectedId = null } },
-                    placeholder = "Room background",
-                    contentScale = ContentScale.Crop,
-                    alignment = Alignment.BottomCenter
-                )
+                    AssetImage(
+                        fileName = state.selectedBackground,
+                        modifier = Modifier.fillMaxSize().pointerInput(Unit) { detectTapGestures { selectedId = null } },
+                        placeholder = "Room background",
+                        contentScale = ContentScale.Crop,
+                        alignment = Alignment.BottomCenter
+                    )
 
-                placed.forEach { item ->
-                    key("${state.currentRoomIndex}_${item.id}") {
-                        RoomItem(state, item, w, h, roomPxW, roomPxH, item.id == selectedId) { selectedId = item.id }
+                    placed.forEach { item ->
+                        key("${state.currentRoomIndex}_${item.id}") {
+                            RoomItem(state, item, w, h, roomPxW, roomPxH, item.id == selectedId) { selectedId = item.id }
+                        }
                     }
-                }
 
-                CatView(
-                    state.equipped.toList(),
-                    Modifier.align(Alignment.BottomCenter).offset(y = h * 0.06f).fillMaxHeight(0.8f)
-                )
+                    CatView(
+                        state.equipped.toList(),
+                        Modifier.align(Alignment.BottomCenter).offset(y = h * 0.06f).fillMaxHeight(0.8f)
+                    )
 
-                if (selected != null) {
-                    key("${state.currentRoomIndex}_handle_${selected.id}") { ResizeHandle(state, selected, w, h, roomPxW) }
-                }
-            }
-
-            Spacer(Modifier.height(8.dp))
-            Panel(Modifier.fillMaxWidth()) {
-                Row(Modifier.padding(horizontal = 10.dp, vertical = 7.dp).heightIn(min = 30.dp), verticalAlignment = Alignment.CenterVertically) {
                     if (selected != null) {
-                        Text(
-                            selected.name, Modifier.weight(1f), fontWeight = FontWeight.Bold, color = BROWN,
-                            fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis
-                        )
-                        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                            MiniButton("−") { state.resizeItem(selected.id, state.itemScale(selected) * 0.9f, persist = true) }
-                            MiniButton("+") { state.resizeItem(selected.id, state.itemScale(selected) * 1.1f, persist = true) }
-                            MiniButton("Front") { state.bringToFront(selected.id) }
-                            MiniButton("Back") { state.sendToBack(selected.id) }
-                            MiniButton("Remove", bg = Color(0xFFB5362F), fg = Color.White) {
-                                val id = selected.id
-                                selectedId = null
-                                state.removeFromActiveRoom(id)
+                        key("${state.currentRoomIndex}_handle_${selected.id}") { ResizeHandle(state, selected, w, h, roomPxW) }
+                        Panel(Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(10.dp)) {
+                            Row(Modifier.padding(horizontal = 10.dp, vertical = 7.dp).heightIn(min = 30.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Text(
+                                    selected.name, Modifier.weight(1f), fontFamily = TitleFont, fontWeight = FontWeight.Black, color = BROWN,
+                                    fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis
+                                )
+                                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    MiniIconButton(IconKind.Minus) { state.resizeItem(selected.id, state.itemScale(selected) * 0.9f, persist = true) }
+                                    MiniIconButton(IconKind.Plus) { state.resizeItem(selected.id, state.itemScale(selected) * 1.1f, persist = true) }
+                                    MiniButton("Front") { state.bringToFront(selected.id) }
+                                    MiniButton("Back") { state.sendToBack(selected.id) }
+                                    MiniIconButton(IconKind.Trash, bg = Color(0xFFB5362F), tint = Color.White) {
+                                        val id = selected.id
+                                        selectedId = null
+                                        state.removeFromActiveRoom(id)
+                                    }
+                                }
                             }
                         }
-                    } else {
-                        Text(
-                            "Tap an item to move, resize, or remove it from this room.",
-                            color = BROWN.copy(alpha = 0.75f), fontSize = 12.sp
-                        )
                     }
                 }
+
             }
 
-            Spacer(Modifier.height(8.dp))
-            Panel(Modifier.fillMaxWidth()) {
+            Spacer(Modifier.height(12.dp))
+            Surface(
+                Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(8.dp),
+                color = CREAM,
+                border = BorderStroke(1.dp, BROWN.copy(alpha = 0.35f))
+            ) {
                 Column(Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
                     Row(
                         Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Text(
-                                "Wardrobe (${wearable.size})",
-                                fontWeight = if (wardrobeTab == 0) FontWeight.ExtraBold else FontWeight.Normal,
-                                color = if (wardrobeTab == 0) BROWN else BROWN.copy(alpha = 0.55f),
-                                fontSize = 12.sp,
-                                modifier = Modifier.clickable { wardrobeTab = 0 }
-                            )
-                            Text("·", color = BROWN.copy(alpha = 0.4f), fontSize = 12.sp)
-                            Text(
-                                "Room Decor (${decorGroups.sumOf { it.second }})",
-                                fontWeight = if (wardrobeTab == 1) FontWeight.ExtraBold else FontWeight.Normal,
-                                color = if (wardrobeTab == 1) BROWN else BROWN.copy(alpha = 0.55f),
-                                fontSize = 12.sp,
-                                modifier = Modifier.clickable { wardrobeTab = 1 }
-                            )
-                        }
-                        if (wardrobeTab == 1 && decorGroups.isNotEmpty()) {
-                            Text("Tap to place / remove", fontSize = 10.sp, color = BROWN.copy(alpha = 0.6f))
-                        }
+                        WardrobeTabs(
+                            labels = listOf("Outfits" to wearable.size, "Decor" to decorGroups.sumOf { it.second }),
+                            selected = wardrobeTab,
+                            onSelect = { wardrobeTab = it }
+                        )
+                        ShopPill { go(Screen.Shop) }
                     }
                     Spacer(Modifier.height(4.dp))
                     if (wardrobeTab == 0) {
                         if (wearable.isEmpty()) {
-                            Text("Buy cat outfits in the shop and they will show up here.", color = BROWN.copy(alpha = 0.7f), fontSize = 12.sp)
+                            Text("None yet", color = BROWN.copy(alpha = 0.6f), fontSize = 12.sp)
                         } else {
                             LazyRow(Modifier.fillMaxWidth().height(72.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 items(wearable, key = { it.id }) { o -> WearChip(o, o.id in state.equipped) { state.toggleOutfit(o.id) } }
@@ -749,7 +869,7 @@ fun RoomScreen(state: AppState, go: (Screen) -> Unit) {
                         }
                     } else {
                         if (decorGroups.isEmpty()) {
-                            Text("Buy decor in the Shop and it will show up here.", color = BROWN.copy(alpha = 0.7f), fontSize = 12.sp)
+                            Text("None yet", color = BROWN.copy(alpha = 0.6f), fontSize = 12.sp)
                         } else {
                             LazyRow(Modifier.fillMaxWidth().height(72.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 items(decorGroups, key = { it.first.id }) { group ->
@@ -772,11 +892,94 @@ fun RoomScreen(state: AppState, go: (Screen) -> Unit) {
             }
 
             Spacer(Modifier.height(8.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                DarkButton("Get to work !") { go(Screen.Notebook) }
-                SoftButton("Stats") { go(Screen.Stats) }
+            DarkButton("Get to work", modifier = Modifier.fillMaxWidth()) { go(Screen.Notebook) }
+        }
+    }
+}
+
+/** App name with a hand-drawn underline sitting just under the letters. */
+@Composable
+private fun CharnetTitle() {
+    var baseline by remember { mutableStateOf(0f) }
+    Text(
+        "Charnet",
+        Modifier.drawBehind {
+            val w = size.width
+            val y = baseline + 4.dp.toPx()
+            val line = Path().apply {
+                moveTo(2.dp.toPx(), y)
+                cubicTo(w * 0.3f, y + 3.dp.toPx(), w * 0.65f, y + 3.dp.toPx(), w - 2.dp.toPx(), y - 1.dp.toPx())
+            }
+            drawPath(line, BROWN, style = Stroke(2.dp.toPx(), cap = StrokeCap.Round))
+            val x = w + 6.dp.toPx()
+            val u = 1.dp.toPx()
+            val heart = Path().apply {
+                moveTo(x, y + 3 * u)
+                cubicTo(x - 8 * u, y - 3 * u, x - 3 * u, y - 9 * u, x, y - 4 * u)
+                cubicTo(x + 3 * u, y - 9 * u, x + 8 * u, y - 3 * u, x, y + 3 * u)
+            }
+            drawPath(heart, Color(0xFFD98C80))
+        },
+        fontSize = 40.sp, fontFamily = TitleFont, fontWeight = FontWeight.Black, color = BROWN,
+        onTextLayout = { baseline = it.firstBaseline }
+    )
+}
+
+/** Segmented switch for the wardrobe panel: a soft track with a raised pill under the active tab. */
+@Composable
+private fun WardrobeTabs(labels: List<Pair<String, Int>>, selected: Int, onSelect: (Int) -> Unit) {
+    val track = RoundedCornerShape(999.dp)
+    Row(
+        Modifier
+            .clip(track)
+            .background(PAPER)
+            .border(1.dp, BROWN.copy(alpha = 0.14f), track)
+            .padding(3.dp),
+        horizontalArrangement = Arrangement.spacedBy(2.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        labels.forEachIndexed { i, (label, count) ->
+            val on = i == selected
+            Row(
+                Modifier
+                    .clip(track)
+                    .background(if (on) BROWN else Color.Transparent)
+                    .clickable { onSelect(i) }
+                    .padding(horizontal = 12.dp, vertical = 6.dp),
+                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    label,
+                    fontFamily = TitleFont, fontWeight = FontWeight.Black, fontSize = 12.sp,
+                    color = if (on) TAN else BROWN.copy(alpha = 0.6f)
+                )
+                Text(
+                    "$count",
+                    fontSize = 11.sp,
+                    color = if (on) TAN.copy(alpha = 0.75f) else BROWN.copy(alpha = 0.4f)
+                )
             }
         }
+    }
+}
+
+/** Shop entry point that sits beside the owned items. */
+@Composable
+private fun ShopPill(onClick: () -> Unit) {
+    val shape = RoundedCornerShape(999.dp)
+    Row(
+        Modifier
+            .shadow(2.dp, shape)
+            .clip(shape)
+            .background(CREAM)
+            .border(1.dp, BROWN.copy(alpha = 0.35f), shape)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 12.dp, vertical = 6.dp),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Glyph(IconKind.Cart, BROWN, 16.dp)
     }
 }
 
@@ -787,11 +990,16 @@ private fun WearChip(item: ShopItem, on: Boolean, count: Int = 1, onClick: () ->
             Box(
                 Modifier.size(50.dp).align(Alignment.BottomStart)
                     .clip(RoundedCornerShape(14.dp))
-                    .background(if (on) ROSE_SOFT else PAPER)
+                    .background(PAPER)
                     .border(if (on) 2.dp else 1.dp, if (on) BROWN else BROWN.copy(alpha = 0.2f), RoundedCornerShape(14.dp))
                     .clickable(onClick = onClick)
                     .padding(6.dp)
             ) { TrimmedAsset(item.file, Modifier.fillMaxSize(), item.name) }
+            val tapes = listOf(Color(0xFFB4CB94), Color(0xFFA6C8D8), Color(0xFFC9B8E0))
+            Tape(
+                tapes[item.id.hashCode().mod(tapes.size)], -6f,
+                Modifier.align(Alignment.TopCenter).offset(x = (-2).dp).height(9.dp), width = 26
+            )
             if (count > 1) {
                 Box(
                     Modifier.align(Alignment.TopEnd)

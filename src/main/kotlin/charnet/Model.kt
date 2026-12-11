@@ -18,8 +18,10 @@ data class Task(
     val done: Int = 0,
     val bullets: List<Bullet> = emptyList()
 ) {
-    val complete get() = done >= needed
-    val remaining get() = (needed - done).coerceAtLeast(0)
+    /** A task with no parts still counts as one session. */
+    val sessions get() = needed.coerceAtLeast(1)
+    val complete get() = done >= sessions
+    val remaining get() = (sessions - done).coerceAtLeast(0)
 }
 
 enum class ItemKind { Decor, Wear, Background }
@@ -369,7 +371,7 @@ class AppState {
     }
 
     fun addTask(title: String, needed: Int) {
-        tasks.add(Task(title.trim(), needed.coerceAtLeast(1)))
+        tasks.add(Task(title.trim(), needed.coerceAtLeast(0)))
         save()
     }
 
@@ -378,18 +380,13 @@ class AppState {
         save()
     }
 
-    /** Adds more pomodoros to a task (this also re-opens a finished task). */
-    fun addSessions(i: Int, n: Int = 1) {
-        val t = tasks.getOrNull(i) ?: return
-        tasks[i] = t.copy(needed = t.needed + n.coerceAtLeast(1))
-        save()
-    }
-
     fun addBullet(i: Int, text: String) {
         val t = tasks.getOrNull(i) ?: return
         val clean = text.trim()
         if (clean.isEmpty()) return
-        tasks[i] = t.copy(bullets = t.bullets + Bullet(clean))
+        // Every part (bullet) adds one session. Build on t.sessions, not t.needed: a task with no
+        // parts already counts as 1 session, so the first part must take it from 1 to 2.
+        tasks[i] = t.copy(needed = t.sessions + 1, bullets = t.bullets + Bullet(clean))
         save()
     }
 
@@ -401,7 +398,7 @@ class AppState {
 
     fun removeBullet(i: Int, j: Int) {
         val t = tasks.getOrNull(i) ?: return
-        tasks[i] = t.copy(bullets = t.bullets.filterIndexed { k, _ -> k != j })
+        tasks[i] = t.copy(needed = (t.needed - 1).coerceAtLeast(0), bullets = t.bullets.filterIndexed { k, _ -> k != j })
         save()
     }
 
@@ -451,14 +448,36 @@ class AppState {
         points += POMODORO_POINTS
         val today = LocalDate.now()
         if (today !in activeDays) activeDays.add(today)
-        if (streak() >= 7 && !giftClaimed) {
-            giftClaimed = true
-            giftNotice = true
-            ownedCounts[GIFT.id] = maxOf(quantityOwned(GIFT.id), 1)
-            placeInActiveRoom(GIFT.id)
-        }
         save()
         return POMODORO_POINTS
+    }
+
+    /** True once a 7-day streak is reached and the reward has not been claimed yet. */
+    val giftAvailable: Boolean get() = !giftClaimed && streak() >= 7
+
+    /**
+     * Claims the 7-day streak reward (from the Statistics screen). The reward is only added to the
+     * collection here; the room screen shows the note first and then places it in the room.
+     */
+    fun claimGift() {
+        if (!giftAvailable) return
+        giftClaimed = true
+        giftNotice = true
+        ownedCounts[GIFT.id] = maxOf(quantityOwned(GIFT.id), 1)
+        save()
+    }
+
+    /**
+     * Testing helper: hands out the 7-day streak reward right now, without needing a streak.
+     * Safe to press repeatedly: any earlier copy of the gift is removed first, so each press
+     * gives exactly one fresh copy placed in the active room.
+     */
+    fun grantSevenDayReward() {
+        deleteOwnedItem(GIFT.id)
+        giftClaimed = true
+        giftNotice = true
+        ownedCounts[GIFT.id] = 1
+        save()
     }
 
     fun recordGame(name: String, won: Boolean) {
