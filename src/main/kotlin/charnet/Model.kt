@@ -130,7 +130,10 @@ fun baseItemId(instanceOrItemId: String): String = instanceOrItemId.substringBef
 fun focusSeconds(s: AppState) = if (s.fastTimers) 2 else 25 * 60
 fun breakSeconds(s: AppState) = 5 * 60
 
-class AppState {
+class AppState(
+    /** Where progress is saved. Tests pass a temp file so they never touch the real save. */
+    private val file: File = File(System.getProperty("user.home"), ".charnet/save.properties")
+) {
     var points by mutableStateOf(0)
     var pomodoros by mutableStateOf(0)
     var totalTasksCompleted by mutableStateOf(0)
@@ -498,7 +501,6 @@ class AppState {
     }
 
     // ---------- persistence ----------
-    private val file = File(System.getProperty("user.home"), ".charnet/save.properties")
 
     fun save() {
         try {

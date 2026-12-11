@@ -109,7 +109,7 @@ private fun WrongGuessPill(name: String) {
 // 1. WORDLE (Dictionary from Words.kt + Physical & QWERTY Keyboard)
 // =====================================================================
 
-private val DICTIONARY_SET = ENGLISH_FIVE_LETTER_WORDS.map { it.uppercase() }.toSet()
+internal val DICTIONARY_SET = ENGLISH_FIVE_LETTER_WORDS.map { it.uppercase() }.toSet()
 
 private val QWERTY_ROWS = listOf(
     listOf('Q', 'W', 'E', 'R', 'T', 'Y', 'U', 'I', 'O', 'P'),
@@ -118,7 +118,7 @@ private val QWERTY_ROWS = listOf(
 )
 
 /** 2 = right place (green), 1 = wrong place (yellow), 0 = absent (dark) */
-private fun evaluate(guess: String, answer: String): List<Int> {
+internal fun evaluate(guess: String, answer: String): List<Int> {
     val res = MutableList(5) { 0 }
     val counts = HashMap<Char, Int>()
     for (i in 0 until 5) {
@@ -403,7 +403,7 @@ data class FlagAsset(
     val assetPath: String get() = "flags/$code.svg"
 }
 
-private val FLAGS = listOf(
+internal val FLAGS = listOf(
     FlagAsset("Andorra", "ad"),
     FlagAsset("United Arab Emirates", "ae"),
     FlagAsset("Afghanistan", "af"),
@@ -724,7 +724,7 @@ private fun FlagAssetImage(flag: FlagAsset, modifier: Modifier = Modifier) {
 
 private data class FlagShade(val color: Color, val name: String, val share: Float)
 
-private fun colorName(c: Color): String {
+internal fun colorName(c: Color): String {
     val mx = maxOf(c.red, c.green, c.blue)
     val mn = minOf(c.red, c.green, c.blue)
     val sat = if (mx == 0f) 0f else (mx - mn) / mx
@@ -934,7 +934,7 @@ fun FlagGame(timeUp: Boolean, onFinish: (Boolean) -> Unit) {
 // 3. COLOR MATCHER (Stricter Perceptual Color Scoring)
 // =====================================================================
 
-private fun scoreColorMatch(picked: Color, target: Color): Int {
+internal fun scoreColorMatch(picked: Color, target: Color): Int {
     val rMean = ((picked.red + target.red) * 0.5f)
     val dr = picked.red - target.red
     val dg = picked.green - target.green
@@ -1406,18 +1406,18 @@ fun PongGame(timeUp: Boolean, onFinish: (Boolean) -> Unit) {
 // 5. CAT DASH (scrolling notebook page + stationery obstacles)
 // =====================================================================
 
-private enum class DeskItem {
+internal enum class DeskItem {
     PENCIL,
     BOOKS,
     INK_BOTTLE
 }
 
-private data class DeskObstacle(
+internal data class DeskObstacle(
     var x: Float,
     val kind: DeskItem
 )
 
-private class DinoWorld {
+internal class DinoWorld {
     var y = 0f
     var vy = 0f
     var speed = 0f
