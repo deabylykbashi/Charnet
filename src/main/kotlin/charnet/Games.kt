@@ -1161,12 +1161,9 @@ private fun ColorSlider(
     val span = valueRange.endInclusive - valueRange.start
     val norm = ((value - valueRange.start) / span).coerceIn(0f, 1f)
     val state = remember { SliderState(value = norm) }
+    state.onValueChange = { onValueChange(valueRange.start + it * span) }
     LaunchedEffect(norm) { if (state.value != norm) state.value = norm }
-    Slider(
-        state = state,
-        onValueChange = { onValueChange(valueRange.start + it * span) },
-        modifier = modifier
-    )
+    Slider(state = state, modifier = modifier)
 }
 
 // =====================================================================
