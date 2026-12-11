@@ -1145,12 +1145,8 @@ fun ColorGame(timeUp: Boolean, onFinish: (Boolean) -> Unit) {
     }
 }
 
-/**
- * Slider on the SliderState API (the plain value/onValueChange overload is deprecated).
- * The state always runs 0..1 and is mapped to [valueRange], so this does not depend on
- * SliderState having a valueRange parameter.
- */
-@OptIn(ExperimentalMaterial3Api::class)
+/** Thin wrapper over the plain Slider (the SliderState overload differs between Material3 versions). */
+@Suppress("DEPRECATION")
 @Composable
 private fun ColorSlider(
     value: Float,
@@ -1158,12 +1154,12 @@ private fun ColorSlider(
     valueRange: ClosedFloatingPointRange<Float>,
     modifier: Modifier = Modifier
 ) {
-    val span = valueRange.endInclusive - valueRange.start
-    val norm = ((value - valueRange.start) / span).coerceIn(0f, 1f)
-    val state = remember { SliderState(value = norm) }
-    state.onValueChange = { onValueChange(valueRange.start + it * span) }
-    LaunchedEffect(norm) { if (state.value != norm) state.value = norm }
-    Slider(state = state, modifier = modifier)
+    Slider(
+        value = value.coerceIn(valueRange.start, valueRange.endInclusive),
+        onValueChange = onValueChange,
+        valueRange = valueRange,
+        modifier = modifier
+    )
 }
 
 // =====================================================================
