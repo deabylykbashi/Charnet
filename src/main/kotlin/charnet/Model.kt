@@ -12,17 +12,23 @@ const val WIN_BOOST = 0.20 // +20% on the points earned if the mini-game is won
 
 data class Bullet(val text: String, val done: Boolean = false)
 
+/**
+ * A project (the "big task"). It is made of small tasks (sessions), stored in [bullets].
+ * A new project has 0/0 sessions. Small tasks are only ever crossed off by finishing a pomodoro on
+ * them, and the project is done automatically once every one of its small tasks is done.
+ */
 data class Task(
     val title: String,
-    val needed: Int,
-    val done: Int = 0,
     val bullets: List<Bullet> = emptyList()
 ) {
-    /** A task with no parts still counts as one session. */
-    val sessions get() = needed.coerceAtLeast(1)
-    val complete get() = done >= sessions
-    val remaining get() = (sessions - done).coerceAtLeast(0)
+    val sessions get() = bullets.size
+    val done get() = bullets.count { it.done }
+    val complete get() = bullets.isNotEmpty() && bullets.all { it.done }
+    val remaining get() = sessions - done
 }
+
+/** Points at one small task (session): project index + index of the small task inside it. */
+data class SubTask(val project: Int, val part: Int)
 
 enum class ItemKind { Decor, Wear, Background }
 
@@ -373,8 +379,8 @@ class AppState(
         save()
     }
 
-    fun addTask(title: String, needed: Int) {
-        tasks.add(Task(title.trim(), needed.coerceAtLeast(0)))
+    fun addTask(title: String) {
+        tasks.add(Task(title.trim()))
         save()
     }
 
@@ -387,22 +393,29 @@ class AppState(
         val t = tasks.getOrNull(i) ?: return
         val clean = text.trim()
         if (clean.isEmpty()) return
-        // Every part (bullet) adds one session. Build on t.sessions, not t.needed: a task with no
-        // parts already counts as 1 session, so the first part must take it from 1 to 2.
-        tasks[i] = t.copy(needed = t.sessions + 1, bullets = t.bullets + Bullet(clean))
+        // Every small task (session) is one more session for the project.
+        // Adding to a finished project reopens it, so take back its completion; finishing it again counts once.
+        if (t.complete && totalTasksCompleted > 0) totalTasksCompleted--
+        tasks[i] = t.copy(bullets = t.bullets + Bullet(clean))
         save()
     }
 
-    fun toggleBullet(i: Int, j: Int) {
-        val t = tasks.getOrNull(i) ?: return
-        tasks[i] = t.copy(bullets = t.bullets.mapIndexed { k, b -> if (k == j) b.copy(done = !b.done) else b })
-        save()
+    /**
+     * A small task can be deleted unless it is the last unfinished one of a project that already has
+     * finished ones: deleting it would complete the project without a pomodoro.
+     */
+    fun canRemoveBullet(i: Int, j: Int): Boolean {
+        val t = tasks.getOrNull(i) ?: return false
+        val b = t.bullets.getOrNull(j) ?: return false
+        return b.done || t.remaining > 1 || t.done == 0
     }
 
-    fun removeBullet(i: Int, j: Int) {
-        val t = tasks.getOrNull(i) ?: return
-        tasks[i] = t.copy(needed = (t.needed - 1).coerceAtLeast(0), bullets = t.bullets.filterIndexed { k, _ -> k != j })
+    fun removeBullet(i: Int, j: Int): Boolean {
+        val t = tasks.getOrNull(i) ?: return false
+        if (!canRemoveBullet(i, j)) return false
+        tasks[i] = t.copy(bullets = t.bullets.filterIndexed { k, _ -> k != j })
         save()
+        return true
     }
 
     fun addPoints(n: Int) {
@@ -440,12 +453,15 @@ class AppState(
         save()
     }
 
-    fun finishFocus(taskIndices: List<Int>): Int {
-        for (i in taskIndices.distinct()) if (i in tasks.indices) {
-            val old = tasks[i]
-            val updated = old.copy(done = old.done + 1)
+    /** Finishing a pomodoro is the only way to cross off a small task; the project follows automatically. */
+    fun finishFocus(sub: SubTask): Int {
+        val old = tasks.getOrNull(sub.project)
+        if (old != null && old.bullets.getOrNull(sub.part)?.done == false) {
+            val updated = old.copy(
+                bullets = old.bullets.mapIndexed { k, b -> if (k == sub.part) b.copy(done = true) else b }
+            )
             if (!old.complete && updated.complete) totalTasksCompleted++
-            tasks[i] = updated
+            tasks[sub.project] = updated
         }
         pomodoros++
         points += POMODORO_POINTS
@@ -519,7 +535,7 @@ class AppState(
                 val bullets = it.bullets.joinToString(",") { b ->
                     "${URLEncoder.encode(b.text, "UTF-8")}:${if (b.done) 1 else 0}"
                 }
-                "${URLEncoder.encode(it.title, "UTF-8")}|${it.needed}|${it.done}|$bullets"
+                "${URLEncoder.encode(it.title, "UTF-8")}|${it.sessions}|${it.done}|$bullets"
             }
             p["stats"] = gameStats.entries.joinToString(",") {
                 "${URLEncoder.encode(it.key, "UTF-8")}:${it.value.first}:${it.value.second}"
@@ -589,11 +605,17 @@ class AppState(
             p.getProperty("tasks", "").split(";").filter { it.isNotBlank() }.forEach {
                 val parts = it.split("|")
                 if (parts.size >= 3) {
-                    val bullets = parts.getOrNull(3).orEmpty().split(",").filter { b -> b.isNotBlank() }.mapNotNull { b ->
+                    var bullets = parts.getOrNull(3).orEmpty().split(",").filter { b -> b.isNotBlank() }.mapNotNull { b ->
                         val bp = b.split(":")
                         if (bp.size == 2) Bullet(URLDecoder.decode(bp[0], "UTF-8"), bp[1] == "1") else null
                     }
-                    tasks.add(Task(URLDecoder.decode(parts[0], "UTF-8"), parts[1].toInt(), parts[2].toInt(), bullets))
+                    if (bullets.isEmpty()) {
+                        // Old saves counted sessions with plain numbers; turn them into small tasks.
+                        val doneOld = parts[2].toIntOrNull() ?: 0
+                        val n = maxOf(parts[1].toIntOrNull() ?: 0, doneOld)
+                        bullets = List(n) { k -> Bullet("Session ${k + 1}", k < doneOld) }
+                    }
+                    tasks.add(Task(URLDecoder.decode(parts[0], "UTF-8"), bullets))
                 }
             }
             p.getProperty("stats", "").split(",").filter { it.isNotBlank() }.forEach {

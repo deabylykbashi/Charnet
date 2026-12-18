@@ -69,22 +69,20 @@ private fun TaskCard(
     task: Task,
     state: AppState,
     open: Boolean,
-    checked: Boolean,
+    selectedPart: Int?,
     onToggleOpen: () -> Unit,
-    onCheck: (Boolean) -> Unit,
-    onContinue: () -> Unit,
+    onSelectPart: (Int) -> Unit,
+    onBulletRemoved: (Int) -> Unit,
     onRemove: () -> Unit
 ) {
     var bulletText by remember { mutableStateOf("") }
-    // Parts are optional: a title is enough to start.
-    val canStart = !task.complete
     val shape = RoundedCornerShape(16.dp)
 
     Surface(
         shape = shape,
         color = if (task.complete) CREAM.copy(alpha = 0.82f) else Color.White.copy(alpha = 0.88f),
         border = BorderStroke(1.dp, BROWN.copy(alpha = if (open) 0.42f else 0.2f)),
-        shadowElevation = if (open) 3.dp else 1.dp,
+        shadowElevation = 0.dp,
         modifier = Modifier.fillMaxWidth()
     ) {
         Column(Modifier.padding(horizontal = 8.dp, vertical = 6.dp)) {
@@ -92,12 +90,12 @@ private fun TaskCard(
                 Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Checkbox(checked = checked, enabled = canStart, onCheckedChange = onCheck)
+                // The project itself can never be picked: only its small tasks can.
                 Column(
                     Modifier
                         .weight(1f)
                         .clickable(onClick = onToggleOpen)
-                        .padding(vertical = 4.dp, horizontal = 2.dp)
+                        .padding(vertical = 4.dp, horizontal = 8.dp)
                 ) {
                     Text(
                         task.title,
@@ -133,9 +131,26 @@ private fun TaskCard(
 
             if (open) {
                 HorizontalDivider(color = BROWN.copy(alpha = 0.15f), modifier = Modifier.padding(vertical = 4.dp))
+                if (task.bullets.isEmpty()) {
+                    Text(
+                        "No sessions yet. Add one below to be able to start a pomodoro.",
+                        color = BROWN.copy(alpha = 0.6f),
+                        fontSize = 12.sp,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                    )
+                }
                 task.bullets.forEachIndexed { j, b ->
-                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                        Checkbox(checked = b.done, onCheckedChange = { state.toggleBullet(index, j) })
+                    Row(
+                        Modifier.fillMaxWidth()
+                            .then(if (!b.done) Modifier.clickable { onSelectPart(j) } else Modifier),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        if (b.done) {
+                            // Crossed off automatically after a finished pomodoro; can't be toggled by hand.
+                            Checkbox(checked = true, onCheckedChange = null, enabled = false)
+                        } else {
+                            RadioButton(selected = selectedPart == j, onClick = { onSelectPart(j) })
+                        }
                         Text(
                             b.text,
                             Modifier.weight(1f),
@@ -143,12 +158,17 @@ private fun TaskCard(
                             fontSize = 13.sp,
                             textDecoration = if (b.done) TextDecoration.LineThrough else null
                         )
-                        Box(
-                            Modifier
-                                .clip(CircleShape)
-                                .clickable { state.removeBullet(index, j) }
-                                .padding(8.dp)
-                        ) { Glyph(IconKind.Close, DELETE_RED.copy(alpha = 0.8f), 12.dp) }
+                        if (state.canRemoveBullet(index, j)) {
+                            Box(
+                                Modifier
+                                    .clip(CircleShape)
+                                    .clickable { if (state.removeBullet(index, j)) onBulletRemoved(j) }
+                                    .padding(8.dp)
+                            ) { Glyph(IconKind.Close, DELETE_RED.copy(alpha = 0.8f), 12.dp) }
+                        } else {
+                            // Keeps the row aligned; the last unfinished small task can't be deleted.
+                            Spacer(Modifier.size(36.dp))
+                        }
                     }
                 }
                 Row(
@@ -158,7 +178,7 @@ private fun TaskCard(
                     OutlinedTextField(
                         value = bulletText,
                         onValueChange = { bulletText = it },
-                        placeholder = { Text("Add part", fontSize = 13.sp) },
+                        placeholder = { Text("Add session", fontSize = 13.sp) },
                         singleLine = true,
                         shape = RoundedCornerShape(14.dp),
                         modifier = Modifier.weight(1f).heightIn(min = 48.dp)
@@ -176,7 +196,12 @@ private fun TaskCard(
                     horizontalArrangement = Arrangement.End,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    RoundIconButton(IconKind.Trash, bg = CREAM, tint = DELETE_RED, onClick = onRemove)
+                    Box(
+                        Modifier
+                            .clip(CircleShape)
+                            .clickable(onClick = onRemove)
+                            .padding(8.dp)
+                    ) { Glyph(IconKind.Trash, DELETE_RED, 22.dp) }
                 }
             }
         }
@@ -209,9 +234,18 @@ private fun SectionLabel(text: String, trailing: String? = null, open: Boolean? 
     }
 }
 
+/** Keeps a selection pointing at the same small task after small task [part] of [project] is deleted. */
+private fun SubTask.afterRemoving(project: Int, part: Int): SubTask? = when {
+    this.project != project || this.part < part -> this
+    this.part == part -> null
+    else -> SubTask(this.project, this.part - 1)
+}
+
 @Composable
-fun NotebookScreen(state: AppState, back: () -> Unit, stats: () -> Unit, start: (List<Int>) -> Unit) {
-    val selected = remember { mutableStateListOf<Int>() }
+fun NotebookScreen(state: AppState, back: () -> Unit, stats: () -> Unit, start: (SubTask) -> Unit) {
+    var picked by remember { mutableStateOf<SubTask?>(null) }
+    // Only one unfinished small task can be selected at a time.
+    val selected = picked?.takeIf { state.tasks.getOrNull(it.project)?.bullets?.getOrNull(it.part)?.done == false }
     var title by remember { mutableStateOf("") }
     var openIdx by remember { mutableStateOf<Int?>(null) }
     var showDone by remember { mutableStateOf(false) }
@@ -258,11 +292,14 @@ fun NotebookScreen(state: AppState, back: () -> Unit, stats: () -> Unit, start: 
                                     task = iv.value,
                                     state = state,
                                     open = openIdx == iv.index,
-                                    checked = iv.index in selected,
+                                    selectedPart = selected?.takeIf { it.project == iv.index }?.part,
                                     onToggleOpen = { openIdx = if (openIdx == iv.index) null else iv.index },
-                                    onCheck = { if (it) selected.add(iv.index) else selected.remove(iv.index) },
-                                    onContinue = { start(listOf(iv.index)) },
-                                    onRemove = { selected.clear(); openIdx = null; state.removeTask(iv.index) }
+                                    onSelectPart = { j ->
+                                        val sub = SubTask(iv.index, j)
+                                        picked = if (picked == sub) null else sub
+                                    },
+                                    onBulletRemoved = { j -> picked = picked?.afterRemoving(iv.index, j) },
+                                    onRemove = { picked = null; openIdx = null; state.removeTask(iv.index) }
                                 )
                             }
                         }
@@ -282,11 +319,11 @@ fun NotebookScreen(state: AppState, back: () -> Unit, stats: () -> Unit, start: 
                                         task = iv.value,
                                         state = state,
                                         open = openIdx == iv.index,
-                                        checked = false,
+                                        selectedPart = null,
                                         onToggleOpen = { openIdx = if (openIdx == iv.index) null else iv.index },
-                                        onCheck = {},
-                                        onContinue = {},
-                                        onRemove = { selected.clear(); openIdx = null; state.removeTask(iv.index) }
+                                        onSelectPart = {},
+                                        onBulletRemoved = { j -> picked = picked?.afterRemoving(iv.index, j) },
+                                        onRemove = { picked = null; openIdx = null; state.removeTask(iv.index) }
                                     )
                                 }
                             }
@@ -304,14 +341,14 @@ fun NotebookScreen(state: AppState, back: () -> Unit, stats: () -> Unit, start: 
                             OutlinedTextField(
                                 value = title,
                                 onValueChange = { title = it },
-                                placeholder = { Text("Session title") },
+                                placeholder = { Text("Project title") },
                                 singleLine = true,
                                 shape = RoundedCornerShape(14.dp),
                                 modifier = Modifier.weight(1f)
                             )
                             Spacer(Modifier.width(8.dp))
                             DarkButton("Add", enabled = title.isNotBlank()) {
-                                state.addTask(title, 0)
+                                state.addTask(title)
                                 title = ""
                                 openIdx = state.tasks.lastIndex
                             }
@@ -323,8 +360,8 @@ fun NotebookScreen(state: AppState, back: () -> Unit, stats: () -> Unit, start: 
         Spacer(Modifier.height(12.dp))
         DarkButton(
             "Start",
-            enabled = selected.isNotEmpty()
-        ) { start(selected.sorted()) }
+            enabled = selected != null
+        ) { selected?.let(start) }
         Row(verticalAlignment = Alignment.CenterVertically) {
             Checkbox(checked = state.fastTimers, onCheckedChange = { state.fastTimers = it; state.save() })
             Text("Test mode (short timers)", color = BROWN, fontSize = 12.sp)
@@ -335,7 +372,7 @@ fun NotebookScreen(state: AppState, back: () -> Unit, stats: () -> Unit, start: 
 // ---------------------------------------------------------------- Focus (25 min)
 
 @Composable
-fun FocusScreen(state: AppState, session: List<Int>, onDone: () -> Unit, onCancel: () -> Unit) {
+fun FocusScreen(state: AppState, session: SubTask, onDone: () -> Unit, onCancel: () -> Unit) {
     val total = remember { focusSeconds(state) }
     var left by remember { mutableStateOf(total) }
     LaunchedEffect(Unit) {
@@ -368,27 +405,23 @@ fun FocusScreen(state: AppState, session: List<Int>, onDone: () -> Unit, onCance
                 horizontalAlignment = Alignment.Start
             ) {
                 Text("Working on", fontSize = 11.sp, color = BROWN.copy(alpha = 0.6f))
-                session.forEach { idx ->
-                    val t = state.tasks.getOrNull(idx) ?: return@forEach
+                val project = state.tasks.getOrNull(session.project)
+                val part = project?.bullets?.getOrNull(session.part)
+                if (project != null && part != null) {
                     Text(
-                        t.title,
+                        part.text,
                         color = BROWN,
                         fontWeight = FontWeight.Bold,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        project.title,
+                        color = BROWN.copy(alpha = 0.65f),
+                        fontSize = 12.sp,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
-                    t.bullets.withIndex().filter { !it.value.done }.take(3).forEach { bv ->
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Checkbox(checked = false, onCheckedChange = { state.toggleBullet(idx, bv.index) })
-                            Text(
-                                bv.value.text,
-                                color = BROWN,
-                                fontSize = 12.sp,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                    }
                 }
             }
         }
@@ -406,16 +439,20 @@ val LocalGameDetail = compositionLocalOf<MutableState<String?>> { mutableStateOf
 fun BreakScreen(
     state: AppState,
     locked: Int,
-    session: List<Int>,
+    session: SubTask?,
     onExit: () -> Unit,
-    onContinue: (List<Int>) -> Unit
+    onContinue: (SubTask) -> Unit
 ) {
     val game = remember { GAMES.random() }
     var left by remember { mutableStateOf(breakSeconds(state)) }
     var result by remember { mutableStateOf<Boolean?>(null) }
     val detail = remember { mutableStateOf<String?>(null) }
     val bonus = (locked * WIN_BOOST).roundToInt()
-    val continueIdx = session.filter { state.tasks.getOrNull(it)?.complete == false }
+    // Next unfinished small task of the same project, if there is one.
+    val nextSub = session?.let { sub ->
+        val next = state.tasks.getOrNull(sub.project)?.bullets?.indexOfFirst { !it.done } ?: -1
+        if (next >= 0) SubTask(sub.project, next) else null
+    }
 
     LaunchedEffect(result) {
         while (left > 0 && result == null) {
@@ -500,9 +537,9 @@ fun BreakScreen(
             SoftButton("End game", onClick = giveUp)
         } else {
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                if (continueIdx.isNotEmpty()) {
+                if (nextSub != null) {
                     SoftButton("Back to notebook", onClick = onExit)
-                    DarkButton("Continue task") { onContinue(continueIdx) }
+                    DarkButton("Next session") { onContinue(nextSub) }
                 } else {
                     DarkButton("Back to notebook", onClick = onExit)
                 }

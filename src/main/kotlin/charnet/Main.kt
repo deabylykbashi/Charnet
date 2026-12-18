@@ -52,19 +52,6 @@ import java.time.format.DateTimeFormatter
 import java.util.Locale
 import kotlin.math.roundToInt
 
-// ---------------------------------------------------------------- Palette
-
-val TAN = Color(0xFFD9BC94)
-val BROWN = Color(0xFF3E2C2C)
-val PAPER = Color(0xFFF1ECE6)
-val CREAM = Color(0xFFFDF6E9)
-val ROSE = Color(0xFFE9B7A8)
-val ROSE_SOFT = Color(0xFFF7E1D8)
-
-// Bullet-journal page: warm oat paper, brown dot grid, slightly darker edges.
-private val JOURNAL_PAPER = Color(0xFFF0E6D0)
-private val JOURNAL_EDGE = Color(0xFFC9AE82)
-private val JOURNAL_DOT = Color(0xFF5A4030)
 
 enum class Screen { Room, Notebook, Focus, Break, Shop, Stats }
 
@@ -89,7 +76,7 @@ fun main() = application {
 @Composable
 fun App(state: AppState) {
     var screen by remember { mutableStateOf(Screen.Room) }
-    var session by remember { mutableStateOf(listOf<Int>()) }
+    var session by remember { mutableStateOf<SubTask?>(null) }
     var locked by remember { mutableStateOf(0) }
 
     CompositionLocalProvider(LocalEquipped provides state.equipped.toList()) {
@@ -103,16 +90,18 @@ fun App(state: AppState) {
                     stats = { screen = Screen.Stats },
                     start = { idx -> session = idx; screen = Screen.Focus }
                 )
-                Screen.Focus -> FocusScreen(
-                    state,
-                    session,
-                    onDone = { locked = state.finishFocus(session); screen = Screen.Break },
-                    onCancel = { screen = Screen.Notebook }
-                )
+                Screen.Focus -> session?.let { sub ->
+                    FocusScreen(
+                        state,
+                        sub,
+                        onDone = { locked = state.finishFocus(sub); screen = Screen.Break },
+                        onCancel = { screen = Screen.Notebook }
+                    )
+                }
                 Screen.Break -> BreakScreen(
                     state, locked, session,
                     onExit = { screen = Screen.Notebook },
-                    onContinue = { idx -> session = idx; screen = Screen.Focus }
+                    onContinue = { sub -> session = sub; screen = Screen.Focus }
                 )
                 Screen.Shop -> ShopScreen(state) { screen = Screen.Room }
                 Screen.Stats -> StatsScreen(state) { screen = Screen.Notebook }
@@ -120,158 +109,6 @@ fun App(state: AppState) {
         }
     }
 }
-
-// ---------------------------------------------------------------- Backdrop
-
-/** Dot-grid page like a bullet journal: oat-coloured paper, soft vignette, evenly spaced dots. */
-@Composable
-fun JournalBackdrop(modifier: Modifier = Modifier) {
-    Box(
-        modifier
-            .background(JOURNAL_PAPER)
-            .drawWithCache {
-                val step = 22.dp.toPx()
-                val radius = 1.2.dp.toPx()
-                val margin = step * 0.75f
-                val vignette = Brush.radialGradient(
-                    colors = listOf(Color.Transparent, JOURNAL_EDGE.copy(alpha = 0.22f)),
-                    center = Offset(size.width / 2f, size.height / 2f),
-                    radius = size.maxDimension * 0.78f
-                )
-                val dot = JOURNAL_DOT.copy(alpha = 0.22f)
-                onDrawBehind {
-                    drawRect(vignette)
-                    var y = margin
-                    while (y < size.height) {
-                        var x = margin
-                        while (x < size.width) {
-                            drawCircle(dot, radius, Offset(x, y))
-                            x += step
-                        }
-                        y += step
-                    }
-                }
-            }
-    )
-}
-
-// ---------------------------------------------------------------- UI helpers
-
-@Composable
-fun DarkButton(text: String, enabled: Boolean = true, modifier: Modifier = Modifier, onClick: () -> Unit) {
-    Button(
-        onClick = onClick,
-        enabled = enabled,
-        modifier = modifier,
-        shape = RoundedCornerShape(14.dp),
-        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
-        colors = ButtonDefaults.buttonColors(
-            containerColor = BROWN, contentColor = TAN,
-            disabledContainerColor = DISABLED_BG, disabledContentColor = DISABLED_FG
-        )
-    ) { Text(text, fontFamily = TitleFont, fontWeight = FontWeight.Black, maxLines = 1) }
-}
-
-@Composable
-fun SoftButton(text: String, enabled: Boolean = true, modifier: Modifier = Modifier, onClick: () -> Unit) {
-    Button(
-        onClick = onClick,
-        enabled = enabled,
-        modifier = modifier,
-        shape = RoundedCornerShape(14.dp),
-        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
-        border = BorderStroke(1.dp, BROWN.copy(alpha = 0.35f)),
-        colors = ButtonDefaults.buttonColors(
-            containerColor = CREAM, contentColor = BROWN,
-            disabledContainerColor = DISABLED_BG, disabledContentColor = DISABLED_FG
-        )
-    ) { Text(text, fontFamily = TitleFont, fontWeight = FontWeight.Black, maxLines = 1) }
-}
-
-@Composable
-fun MiniButton(text: String, bg: Color = BROWN, fg: Color = TAN, modifier: Modifier = Modifier, onClick: () -> Unit) {
-    Box(
-        modifier
-            .clip(RoundedCornerShape(10.dp))
-            .background(bg)
-            .clickable(onClick = onClick)
-            .padding(horizontal = 9.dp, vertical = 6.dp),
-        contentAlignment = Alignment.Center
-    ) { Text(text, color = fg, fontSize = 11.sp, fontFamily = TitleFont, fontWeight = FontWeight.Black, maxLines = 1) }
-}
-
-/** Flat, solid colors for disabled controls (no transparency, so no muddy shadows). */
-val DISABLED_BG = Color(0xFFE6D5B8)
-val DISABLED_FG = Color(0xFF3E2C2C).copy(alpha = 0.4f)
-
-@Composable
-fun RoundIconButton(icon: IconKind, bg: Color = BROWN, tint: Color = TAN, enabled: Boolean = true, onClick: () -> Unit) {
-    Box(
-        Modifier.size(38.dp)
-            .then(if (enabled) Modifier.shadow(3.dp, CircleShape) else Modifier)
-            .clip(CircleShape)
-            .background(if (enabled) bg else DISABLED_BG)
-            .then(if (enabled) Modifier.clickable(onClick = onClick) else Modifier),
-        contentAlignment = Alignment.Center
-    ) { Glyph(icon, if (enabled) tint else DISABLED_FG, 20.dp) }
-}
-
-@Composable
-fun MiniIconButton(icon: IconKind, bg: Color = BROWN, tint: Color = TAN, modifier: Modifier = Modifier, onClick: () -> Unit) {
-    Box(
-        modifier
-            .clip(RoundedCornerShape(10.dp))
-            .background(bg)
-            .clickable(onClick = onClick)
-            .padding(horizontal = 9.dp, vertical = 6.dp),
-        contentAlignment = Alignment.Center
-    ) { Glyph(icon, tint, 14.dp) }
-}
-
-@Composable
-fun Panel(
-    modifier: Modifier = Modifier,
-    color: Color = CREAM,
-    content: @Composable ColumnScope.() -> Unit
-) {
-    Surface(
-        modifier = modifier,
-        shape = RoundedCornerShape(20.dp),
-        color = color,
-        shadowElevation = 3.dp,
-        border = BorderStroke(1.dp, BROWN.copy(alpha = 0.16f))
-    ) { Column(content = content) }
-}
-
-@Composable
-fun PointsPill(points: Int) {
-    Surface(
-        shape = RoundedCornerShape(999.dp),
-        color = CREAM,
-        shadowElevation = 2.dp,
-        border = BorderStroke(1.dp, BROWN.copy(alpha = 0.2f))
-    ) {
-        Row(Modifier.padding(horizontal = 14.dp, vertical = 7.dp), verticalAlignment = Alignment.CenterVertically) {
-            Glyph(IconKind.Paw, PAW_YELLOW, 18.dp)
-            Spacer(Modifier.width(6.dp))
-            Text("$points", fontWeight = FontWeight.ExtraBold, color = BROWN, fontSize = 14.sp)
-        }
-    }
-}
-
-@Composable
-fun ScreenHeader(title: String, onBack: (() -> Unit)? = null, backIcon: IconKind = IconKind.Home, trailing: @Composable RowScope.() -> Unit = {}) {
-    Box(Modifier.fillMaxWidth().height(44.dp)) {
-        if (onBack != null) Box(Modifier.align(Alignment.CenterStart)) { RoundIconButton(backIcon, onClick = onBack) }
-        Text(
-            title, Modifier.align(Alignment.Center),
-            fontSize = 22.sp, fontFamily = TitleFont, fontWeight = FontWeight.Black, color = BROWN
-        )
-        Row(Modifier.align(Alignment.CenterEnd), verticalAlignment = Alignment.CenterVertically, content = trailing)
-    }
-}
-
-fun fmt(s: Int) = "%02d : %02d".format(s / 60, s % 60)
 
 // ---------------------------------------------------------------- Asset loading
 
